@@ -24,7 +24,7 @@ export async function login(credentials: Credentials, signal?: AbortSignal): Pro
   return { accessToken: data.accessToken, expiresIn: data.expiresIn, tokenType: data.tokenType };
 }
 
-function parseUser(data: unknown): User {
+export function parseUser(data: unknown): User {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.username !== 'string' ||
     typeof data.fullName !== 'string' || typeof data.email !== 'string' ||
     (data.phone !== null && typeof data.phone !== 'string') ||

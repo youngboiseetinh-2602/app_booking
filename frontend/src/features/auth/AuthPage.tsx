@@ -16,7 +16,7 @@ export function AuthPage({ mode, registered }: { mode: 'login' | 'register'; reg
   if (next) {
     try {
       const destination = new URL(next, window.location.origin);
-      const allowed = ['/dat-phong', '/lich-su-dat-phong', '/danh-gia-cua-toi', '/nhan-vien/booking', '/nhan-vien/phong'].includes(destination.pathname) || /^\/khach-san\/[^/]+\/?$/.test(destination.pathname);
+      const allowed = ['/dat-phong', '/lich-su-dat-phong', '/danh-gia-cua-toi', '/nhan-vien/booking', '/nhan-vien/phong', '/quan-ly', '/quan-ly/khach-san', '/quan-ly/phong', '/quan-ly/nhan-vien', '/quan-tri/nguoi-dung'].includes(destination.pathname) || /^\/khach-san\/[^/]+\/?$/.test(destination.pathname);
       if (next.startsWith('/') && destination.origin === window.location.origin && allowed) {
         returnTo = destination.pathname + destination.search + destination.hash;
       }

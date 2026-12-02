@@ -36,12 +36,12 @@ export function StaffRooms({ hotelId, token, search }: { hotelId: string; token:
       {roomTypeId && !type && <div className="feedback error" role="alert">Loại phòng không thuộc danh sách của khách sạn phụ trách. Hãy chọn lại loại phòng.</div>}
       {!state.types.length && <div className="empty-state"><h2>Khách sạn chưa có loại phòng</h2><p>Quản lý cần tạo loại phòng trước khi cập nhật phòng.</p></div>}
       {state.types.length > 0 && !roomTypeId && <div className="empty-state"><h2>Chọn một loại phòng để tiếp tục</h2></div>}
-      {type && <RoomInventory key={`${type.id}:${page}`} hotelId={hotelId} type={type} page={page} token={token} />}
+      {type && <RoomInventory key={`${type.id}:${page}`} hotelId={hotelId} type={type} page={page} token={token} basePath="/nhan-vien/phong" />}
     </>}
   </>;
 }
 
-function RoomInventory({ hotelId, type, page, token }: { hotelId: string; type: RoomType; page: number; token: string }) {
+export function RoomInventory({ hotelId, type, page, token, basePath }: { hotelId: string; type: RoomType; page: number; token: string; basePath: string }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<RoomsState>({ status: 'loading', key: revision });
   const [success, setSuccess] = useState('');
@@ -57,7 +57,7 @@ function RoomInventory({ hotelId, type, page, token }: { hotelId: string; type: 
     return () => controller.abort();
   }, [hotelId, type.id, page, revision]);
   useEffect(() => { if (success) successRef.current?.focus({ preventScroll: true }); }, [success, revision]);
-  const pageUrl = (value: number) => `/nhan-vien/phong?${new URLSearchParams({ roomTypeId: type.id, page: String(value) })}`;
+  const pageUrl = (value: number) => `${basePath}?${new URLSearchParams({ roomTypeId: type.id, page: String(value) })}`;
   return <section aria-label={`Danh sách phòng ${type.name}`}>
     {!type.isActive && <p className="feedback" role="status">Loại phòng đang tạm ngưng. Việc mở một phòng không tự kích hoạt lại loại phòng này.</p>}
     {success && <p ref={successRef} tabIndex={-1} className="feedback success" role="status">{success}</p>}
@@ -79,7 +79,6 @@ function RoomCard({ room, token, saved }: { room: StaffRoom; token: string; save
     if (!editing && restoreFocus.current) { restoreFocus.current = false; editButton.current?.focus({ preventScroll: true }); }
   }, [editing]);
   return <article className="staff-room-card"><div className="review-card-heading"><h3>{room.name}</h3><span className={`status-badge ${room.status === 'INACTIVE' ? 'inactive' : ''}`}>{room.status === 'ACTIVE' ? 'Đang mở' : 'Tạm ngưng'}</span></div>
-    <p className="staff-room-code">Mã phòng: {room.id}</p>
     {editing ? <RoomEditor room={room} token={token} saved={saved} cancel={() => { restoreFocus.current = true; setEditing(false); }} /> : <button ref={editButton} className="button button-outline button-small" onClick={() => setEditing(true)}>Cập nhật phòng</button>}
   </article>;
 }

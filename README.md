@@ -182,10 +182,37 @@ Mọi đường dẫn trong bảng được nối sau base URL.
 | POST   | `/auth/login`     | Public            | Kiểm tra tài khoản, mật khẩu và cấp JWT              |
 | GET    | `/users/me`       | Bearer token      | Lấy đầy đủ hồ sơ cá nhân qua `AuthenticationContext` |
 | PATCH  | `/users/me` | Bearer token | Cập nhật hồ sơ cá nhân |
+| GET    | `/users/staff` | MANAGER có khách sạn | Danh sách STAFF của khách sạn phụ trách, phân trang |
+| GET    | `/users` | ADMIN | Danh sách tất cả tài khoản, lọc role/status/hotelId và phân trang |
+| PATCH  | `/users/:userId/status` | ADMIN | Đổi trạng thái hoạt động của tài khoản |
+| PATCH  | `/users/staff/:userId/status` | MANAGER có khách sạn | Đổi trạng thái STAFF thuộc khách sạn phụ trách |
 | POST   | `/bookings` | CUSTOMER | Tạo yêu cầu đặt phòng PENDING |
 | GET    | `/bookings/me` | Bearer token | Xem booking của chính người đăng nhập |
 | PATCH  | `/bookings/:id/status` | STAFF thuộc khách sạn của booking | Duyệt ACCEPT hoặc từ chối CANCEL booking PENDING |
 | PATCH  | `/bookings/:id/cancel` | Chủ booking | Hủy booking PENDING hoặc ACCEPT |
+| GET    | `/bookings/:id/cancellation-quote` | Chủ booking | Chính sách khách sạn và phí hủy dự kiến theo thời gian server |
+
+### Danh sách nhân viên và tài khoản — hướng dẫn kiểm thử bằng Postman
+
+Hai API mới yêu cầu Authorization → Bearer Token. Đã triển khai trong mã nguồn; chưa được người dùng xác nhận kiểm thử bằng Postman hoặc database thật.
+
+- MANAGER: `GET /users/staff?page=1`. Không gửi `hotelId`: backend lấy khách sạn từ người đăng nhập và luôn lọc `role=STAFF`. Bao gồm STAFF ACTIVE và INACTIVE của đúng khách sạn; không trả MANAGER, CUSTOMER hoặc nhân viên khách sạn khác. Query chỉ chấp nhận `page`; cố gửi `hotelId`, `role`, `status` hoặc trường khác trả `400`. MANAGER chưa có khách sạn hoặc vai trò khác gọi API này trả `403`.
+- ADMIN: `GET /users?page=1`. Không có bộ lọc thì lấy tất cả vai trò/trạng thái/khách sạn. Có thể kết hợp `role=CUSTOMER|STAFF|MANAGER|ADMIN`, `status=ACTIVE|INACTIVE`, `hotelId=<UUID>` theo AND. Ví dụ `GET /users?role=STAFF&status=ACTIVE&hotelId=<UUID>&page=2`. Chỉ ADMIN được truy cập; MANAGER/STAFF/CUSTOMER trả `403`.
+- Mỗi trang cố định **10 tài khoản**, mặc định `page=1`, sắp xếp `username ASC, id ASC`. `page` phải là số nguyên dương; giá trị không hợp lệ hoặc gây tràn offset trả `400`. Không hỗ trợ `limit` tùy ý.
+- Response HTTP `200`: `{ "users": [...], "total": 25 }`. `total` là số tài khoản phù hợp trên tất cả các trang, không chỉ trang hiện tại. Không có kết quả trả `{ "users": [], "total": 0 }`; trang vượt quá dữ liệu trả `users: []` nhưng giữ `total` đúng.
+- Mỗi tài khoản chỉ có `id`, `username`, `fullName`, `email`, `phone`, `role`, `status`, `hotelId`. Không truy vấn/trả mật khẩu, passwordHash hoặc các relation. Token thiếu/hết hạn, tài khoản bị khóa/xóa trả `401`; vai trò và khách sạn dùng dữ liệu hiện tại từ database, không tin claim cũ trong token.
+
+### Trạng thái tài khoản — hướng dẫn kiểm thử bằng Postman
+
+Hai API yêu cầu Bearer Token, `userId` là UUID tài khoản cần cập nhật. Đã triển khai và có kiểm thử tự động với repository mô phỏng; chưa được người dùng xác nhận kiểm thử bằng Postman hoặc database thật.
+
+- ADMIN: `PATCH /users/:userId/status`, được cập nhật tài khoản thuộc mọi vai trò và khách sạn.
+- MANAGER: `PATCH /users/staff/:userId/status`, chỉ được cập nhật STAFF thuộc `hotelId` hiện tại trong context. Không nhận `hotelId` hoặc `role` từ client. Điều kiện ID, vai trò STAFF và khách sạn được kiểm tra ngay trong câu UPDATE để giữ đúng phạm vi khi ghi dữ liệu.
+- Body chỉ gồm `{ "status": "INACTIVE" }` để tắt tài khoản hoặc `{ "status": "ACTIVE" }` để bật lại. Không thay đổi hồ sơ, mật khẩu, vai trò hoặc khách sạn.
+- Thành công trả HTTP `200` và chuỗi `Cập nhật trạng thái tài khoản thành công`. Gửi lại cùng trạng thái vẫn thành công.
+- UUID/status sai, thiếu status hoặc gửi thêm field trả `400`; sai vai trò hoặc MANAGER chưa có khách sạn trả `403`; tài khoản không tồn tại hoặc nằm ngoài phạm vi STAFF của MANAGER trả `404`. Token thiếu/hết hạn hoặc người gọi bị tắt/xóa trả `401`.
+- Tài khoản INACTIVE không thể đăng nhập và token đã cấp không truy cập được API bảo vệ từ request tiếp theo. Trạng thái được kiểm tra từ database trong luồng xác thực hiện có.
+- Trong `UsersService`, hai method public `updateUserStatusByAdmin` và `updateStaffStatus` kiểm tra nghiệp vụ/quyền riêng rồi gọi chung method private `updateUserStatus` để kiểm tra trạng thái, thực hiện UPDATE và trả kết quả.
 
 ### Booking — hướng dẫn kiểm thử bằng Postman
 
@@ -194,9 +221,11 @@ Chưa xác nhận các method booking đã được kiểm thử bằng Postman.
 - `POST /bookings`: body gồm `roomId`, `guestCount`, `startTime`, `endTime`. Server lấy userId từ context, kiểm tra phòng/loại phòng/khách sạn hoạt động, sức chứa và lịch trùng. Tổng tiền tính theo số giờ làm tròn lên nhân giá theo giờ; booking mới có trạng thái `PENDING`.
 - `GET /bookings/me`: không cần body, chỉ trả booking của người đăng nhập; chưa có booking trả `404`.
 - `PATCH /bookings/:id/status`: body `{"status":"ACCEPT"}` hoặc `{"status":"CANCEL"}`. Chỉ staff được phân công đúng khách sạn được xử lý booking `PENDING`; từ chối không thu phí hủy.
-- `PATCH /bookings/:id/cancel`: không cần body. Kiểm tra `booking.userId` bằng ID từ context; khác chủ trả `403`, không tìm thấy trả `404`. `PENDING` miễn phí; `ACCEPT` tính `Math.round(totalPrice * 30 / 100)`. Lưu `CANCEL`, `cancellationFee`, `cancelledAt` và trả DTO booking; booking đã `CANCEL` hoặc `EXPIRED` trả `409`.
+- `GET /bookings/:id/cancellation-quote`: trả `bookingId`, `hotelId`, trạng thái hiện tại, `startTime`, `totalPrice`, `freeCancellationHours`, `cancellationFeePercent`, `freeCancellationUntil`, `estimatedCancellationFee`, `quotedAt`. Chỉ chủ booking được xem; API không thay đổi booking. Dùng thời gian server và chính sách hiện tại của đúng khách sạn qua quan hệ phòng → loại phòng → khách sạn.
+- `PATCH /bookings/:id/cancel`: kiểm tra `booking.userId` bằng ID từ context; khác chủ trả `403`, không tìm thấy trả `404`. `PENDING` miễn phí. `ACCEPT` miễn phí khi thời điểm xử lý hủy không muộn hơn `startTime - freeCancellationHours` của khách sạn; đúng mốc vẫn miễn phí. Sau mốc này, phí là `Math.round(totalPrice * cancellationFeePercent / 100)`, dùng tổng tiền booking đã ghi nhận. Giá trị giờ/phí bằng 0 được giữ đúng; không có mức phí mặc định thay thế. Không bổ sung điều kiện cấm hủy sau giờ nhận phòng; khi đó đơn ACCEPT thuộc khoảng tính phí muộn.
+- Frontend gửi `{ "expectedCancellationFee": <estimatedCancellationFee từ quote> }` khi hủy. Backend tự tính lại số tiền, không tin phí client. Nếu phí đổi do chính sách, thời gian hoặc trạng thái vừa được duyệt, trả `409` và giữ nguyên booking để người dùng xem lại/xác nhận lại. Body rỗng vẫn được hỗ trợ cho client cũ; field ngoài DTO bị từ chối. Thành công lưu `CANCEL`, `cancellationFee`, `cancelledAt` và trả DTO booking; booking đã `CANCEL` hoặc `EXPIRED` trả `409`.
 
-Tạo booking khóa phòng để chống đặt trùng. Duyệt và hủy booking khóa bản ghi booking trong transaction để tránh cập nhật đồng thời. Phí hủy hiện được ghi nhận vào booking, chưa có xử lý thu tiền/hoàn tiền. Tỷ lệ 30% được đặt trong hằng số của service, chưa tạo bảng chính sách riêng.
+Tạo booking khóa phòng để chống đặt trùng. Duyệt và hủy booking khóa bản ghi booking trong transaction để tránh cập nhật đồng thời. Quote và hủy cùng dùng một hàm tính phí; đọc và khóa chính sách khách sạn trong transaction, lấy thời điểm tính sau khi có khóa. Chính sách dùng hai cột đã có của Hotel; thay đổi chính sách áp dụng cho các yêu cầu hủy được xử lý sau đó, không thay phí của booking đã hủy. Không đổi schema/migration. Phí được ghi nhận vào booking; chưa có xử lý thu tiền/hoàn tiền.
 
 ### Đăng ký
 
@@ -285,7 +314,6 @@ Các bảng dưới đây là **đề xuất API theo yêu cầu bài tập**, c
 
 | Method | Endpoint dự kiến | Quyền dự kiến | Chức năng                                                                           |
 | ------ | ---------------- | ------------- | ----------------------------------------------------------------------------------- |
-| GET    | `/users`         | ADMIN         | Danh sách/lọc tài khoản theo role, status, hotelId                                  |
 | GET    | `/users/:id`     | ADMIN         | Chi tiết tài khoản, không trả mật khẩu/hash                                         |
 | PATCH  | `/users/:id`     | ADMIN         | Quản lý trạng thái, vai trò và khách sạn của STAFF; giữ CHECK role/hotelId          |
 

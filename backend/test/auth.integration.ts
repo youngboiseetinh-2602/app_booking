@@ -116,6 +116,9 @@ void describe('Library authentication with optional role authorization (no datab
   let roomTypes: RoomType[];
   let roomRecords: Room[];
   let savedUsers: User[];
+  let listedUsers: User[];
+  let userListReads: number;
+  let userStatusWrites: number;
   const bookingManager: EntityManager = new EntityManager(
     new DataSource({ type: 'postgres' }),
   );
@@ -648,6 +651,39 @@ void describe('Library authentication with optional role authorization (no datab
       })
       .overrideProvider(getRepositoryToken(User))
       .useValue({
+        findAndCount: (
+          options: FindManyOptions<User>,
+        ): Promise<[User[], number]> => {
+          userListReads += 1;
+          const where = options.where;
+          assert.ok(where !== undefined && !Array.isArray(where));
+          const matches: User[] = [];
+          for (const user of listedUsers) {
+            if (where.role !== undefined && user.role !== where.role) {
+              continue;
+            }
+            if (where.status !== undefined && user.status !== where.status) {
+              continue;
+            }
+            if (where.hotelId !== undefined && user.hotelId !== where.hotelId) {
+              continue;
+            }
+            matches.push(user);
+          }
+          matches.sort((first: User, second: User): number => {
+            const order: number = first.username.localeCompare(second.username);
+            if (order !== 0) {
+              return order;
+            }
+            return first.id.localeCompare(second.id);
+          });
+          const offset: number = options.skip ?? 0;
+          const size: number = options.take ?? 10;
+          return Promise.resolve([
+            matches.slice(offset, offset + size),
+            matches.length,
+          ]);
+        },
         findOne: (options: {
           where: { username?: string; id?: string };
         }): Promise<User | null> =>
@@ -672,8 +708,18 @@ void describe('Library authentication with optional role authorization (no datab
           return Promise.resolve(user);
         },
         update: (
-          where: { id: string; status: UserStatus },
-          changes: Partial<Pick<User, 'fullName' | 'email' | 'phone'>>,
+          where: {
+            id: string;
+            status?: UserStatus;
+            role?: Role;
+            hotelId?: string;
+          },
+          changes: {
+            fullName?: string;
+            email?: string;
+            phone?: string | null;
+            status?: UserStatus;
+          },
         ): Promise<UpdateResult> => {
           if (changes.email === 'taken@example.com') {
             const error: Error & { code: string } = Object.assign(
@@ -682,12 +728,39 @@ void describe('Library authentication with optional role authorization (no datab
             );
             return Promise.reject(new QueryFailedError('UPDATE', [], error));
           }
-          const affected: number =
-            currentUser?.id === where.id && currentUser.status === where.status
-              ? 1
-              : 0;
-          if (affected && currentUser) Object.assign(currentUser, changes);
-          return Promise.resolve({ affected, raw: [], generatedMaps: [] });
+          const candidates: User[] = [...listedUsers];
+          if (currentUser !== null) {
+            candidates.push(currentUser);
+          }
+          for (const user of candidates) {
+            if (user.id !== where.id) {
+              continue;
+            }
+            if (where.status !== undefined && user.status !== where.status) {
+              continue;
+            }
+            if (where.role !== undefined && user.role !== where.role) {
+              continue;
+            }
+            if (where.hotelId !== undefined && user.hotelId !== where.hotelId) {
+              continue;
+            }
+            if (changes.fullName !== undefined) {
+              user.fullName = changes.fullName;
+            }
+            if (changes.email !== undefined) {
+              user.email = changes.email;
+            }
+            if (changes.phone !== undefined) {
+              user.phone = changes.phone;
+            }
+            if (changes.status !== undefined) {
+              user.status = changes.status;
+              userStatusWrites += 1;
+            }
+            return Promise.resolve({ affected: 1, raw: [], generatedMaps: [] });
+          }
+          return Promise.resolve({ affected: 0, raw: [], generatedMaps: [] });
         },
       })
       .compile();
@@ -704,6 +777,9 @@ void describe('Library authentication with optional role authorization (no datab
     currentUser = Object.assign(new User(), fixture);
     lookups = 0;
     savedUsers = [];
+    listedUsers = [];
+    userListReads = 0;
+    userStatusWrites = 0;
     bookingWrites = [];
     const room: Room = new Room();
     room.id = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
@@ -719,6 +795,8 @@ void describe('Library authentication with optional role authorization (no datab
     const hotel: Hotel = new Hotel();
     hotel.id = roomType.hotelId;
     hotel.status = HotelStatus.ACTIVE;
+    hotel.freeCancellationHours = 24;
+    hotel.cancellationFeePercent = 30;
     hotels = [hotel];
     bookingManager.getRepository(Room).findOne = (
       options,
@@ -2805,6 +2883,614 @@ void describe('Library authentication with optional role authorization (no datab
     }
   });
 
+  void describe('Admin user status and manager staff status', (): void => {
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const otherHotelId: string = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    const targetId: string = '00000000-0000-4000-8000-000000000001';
+
+    function createTarget(role: Role, hotel: string | null): User {
+      const user: User = new User();
+      user.id = targetId;
+      user.username = 'targetuser';
+      user.fullName = 'Tài khoản được quản lý';
+      user.email = 'target@example.com';
+      user.phone = null;
+      user.passwordHash = fixture.passwordHash;
+      user.role = role;
+      user.hotelId = hotel;
+      user.status = UserStatus.ACTIVE;
+      listedUsers = [user];
+      return user;
+    }
+
+    void it('lets admins deactivate and reactivate users of every role without changing other fields', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.ADMIN;
+      const token: string = sign({ sub: userId, role: Role.CUSTOMER });
+      for (const role of Object.values(Role)) {
+        const target: User = createTarget(role, otherHotelId);
+        for (const status of [UserStatus.INACTIVE, UserStatus.ACTIVE]) {
+          await request(server)
+            .patch(`/users/${targetId}/status`)
+            .set('Authorization', `Bearer ${token}`)
+            .send({ status })
+            .expect(200)
+            .expect('Cập nhật trạng thái tài khoản thành công');
+          assert.equal(target.status, status);
+          assert.equal(target.role, role);
+          assert.equal(target.hotelId, otherHotelId);
+          assert.equal(target.passwordHash, fixture.passwordHash);
+          assert.equal(target.email, 'target@example.com');
+        }
+      }
+      assert.equal(userStatusWrites, 8);
+    });
+
+    void it('lets managers change only their staff using current database hotel and role', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.MANAGER;
+      currentUser.hotelId = hotelId;
+      const target: User = createTarget(Role.STAFF, hotelId);
+      const token: string = sign({
+        sub: userId,
+        role: Role.ADMIN,
+        hotelId: otherHotelId,
+      });
+      for (const status of [UserStatus.INACTIVE, UserStatus.ACTIVE]) {
+        await request(server)
+          .patch(`/users/staff/${targetId}/status`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ status })
+          .expect(200);
+        assert.equal(target.status, status);
+        assert.equal(target.role, Role.STAFF);
+        assert.equal(target.hotelId, hotelId);
+      }
+      assert.equal(userStatusWrites, 2);
+      currentUser.hotelId = otherHotelId;
+      await request(server)
+        .patch(`/users/staff/${targetId}/status`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: UserStatus.INACTIVE })
+        .expect(404);
+      assert.equal(target.status, UserStatus.ACTIVE);
+      assert.equal(userStatusWrites, 2);
+    });
+
+    void it('does not let managers change foreign staff, unassigned staff, other roles or themselves', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.MANAGER;
+      currentUser.hotelId = hotelId;
+      const token: string = sign({ sub: userId });
+      const targets: User[] = [];
+      targets.push(createTarget(Role.STAFF, otherHotelId));
+      targets.push(createTarget(Role.STAFF, null));
+      for (const role of [Role.CUSTOMER, Role.MANAGER, Role.ADMIN]) {
+        targets.push(createTarget(role, hotelId));
+      }
+      for (const target of targets) {
+        listedUsers = [target];
+        await request(server)
+          .patch(`/users/staff/${targetId}/status`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ status: UserStatus.INACTIVE })
+          .expect(404);
+        assert.equal(target.status, UserStatus.ACTIVE);
+      }
+      await request(server)
+        .patch(`/users/staff/${userId}/status`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: UserStatus.INACTIVE })
+        .expect(404);
+      assert.equal(currentUser.status, UserStatus.ACTIVE);
+      assert.equal(userStatusWrites, 0);
+    });
+
+    void it('requires authentication and the separate role for each endpoint', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.hotelId = hotelId;
+      createTarget(Role.STAFF, hotelId);
+      const token: string = sign({ sub: userId, role: Role.ADMIN });
+      for (const requiredRole of [Role.ADMIN, Role.MANAGER]) {
+        let url: string = `/users/${targetId}/status`;
+        if (requiredRole === Role.MANAGER) {
+          url = `/users/staff/${targetId}/status`;
+        }
+        await request(server)
+          .patch(url)
+          .send({ status: UserStatus.INACTIVE })
+          .expect(401);
+        for (const role of Object.values(Role)) {
+          if (role === requiredRole) {
+            continue;
+          }
+          currentUser.role = role;
+          await request(server)
+            .patch(url)
+            .set('Authorization', `Bearer ${token}`)
+            .send({ status: UserStatus.INACTIVE })
+            .expect(403);
+        }
+      }
+      currentUser.role = Role.MANAGER;
+      currentUser.hotelId = null;
+      await request(server)
+        .patch(`/users/staff/${targetId}/status`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: UserStatus.INACTIVE })
+        .expect(403);
+      assert.equal(userStatusWrites, 0);
+    });
+
+    void it('validates UUID and status and rejects client-supplied account fields on both endpoints', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.hotelId = hotelId;
+      const target: User = createTarget(Role.STAFF, hotelId);
+      const token: string = sign({ sub: userId });
+      const invalidBodies: object[] = [
+        {},
+        { status: null },
+        { status: '' },
+        { status: ' ' },
+        { status: 1 },
+        { status: 'inactive' },
+        { status: 'DISABLED' },
+        { status: ['INACTIVE'] },
+        { status: UserStatus.INACTIVE, role: Role.ADMIN },
+        { status: UserStatus.INACTIVE, hotelId: otherHotelId },
+        { status: UserStatus.INACTIVE, id: userId },
+        { status: UserStatus.INACTIVE, passwordHash: 'injected-hash' },
+        { status: UserStatus.INACTIVE, fullName: 'Injected name' },
+        { status: UserStatus.INACTIVE, email: 'injected@example.com' },
+      ];
+      for (const role of [Role.ADMIN, Role.MANAGER]) {
+        currentUser.role = role;
+        let prefix: string = '/users';
+        if (role === Role.MANAGER) {
+          prefix = '/users/staff';
+        }
+        await request(server)
+          .patch(`${prefix}/invalid/status`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ status: UserStatus.INACTIVE })
+          .expect(400);
+        for (const body of invalidBodies) {
+          const response: request.Response = await request(server)
+            .patch(`${prefix}/${targetId}/status`)
+            .set('Authorization', `Bearer ${token}`)
+            .send(body)
+            .expect(400);
+          const result: unknown = response.body;
+          assert.ok(typeof result === 'object' && result !== null);
+          assert.ok('message' in result && typeof result.message === 'string');
+        }
+      }
+      assert.equal(target.status, UserStatus.ACTIVE);
+      assert.equal(userStatusWrites, 0);
+    });
+
+    void it('returns 404 for missing targets on both endpoints', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.hotelId = hotelId;
+      const token: string = sign({ sub: userId });
+      for (const role of [Role.ADMIN, Role.MANAGER]) {
+        currentUser.role = role;
+        let prefix: string = '/users';
+        if (role === Role.MANAGER) {
+          prefix = '/users/staff';
+        }
+        await request(server)
+          .patch(`${prefix}/${targetId}/status`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ status: UserStatus.INACTIVE })
+          .expect(404);
+      }
+      assert.equal(userStatusWrites, 0);
+    });
+
+    void it('rejects inactive or deleted callers before changing account status', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.ADMIN;
+      const target: User = createTarget(Role.STAFF, hotelId);
+      const token: string = sign({ sub: userId });
+      currentUser.status = UserStatus.INACTIVE;
+      for (const prefix of ['/users', '/users/staff']) {
+        await request(server)
+          .patch(`${prefix}/${targetId}/status`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ status: UserStatus.INACTIVE })
+          .expect(401);
+      }
+      currentUser = null;
+      await request(server)
+        .patch(`/users/${targetId}/status`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: UserStatus.INACTIVE })
+        .expect(401);
+      assert.equal(target.status, UserStatus.ACTIVE);
+      assert.equal(userStatusWrites, 0);
+    });
+
+    void it('blocks login and an existing token immediately after deactivation', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.MANAGER;
+      currentUser.hotelId = hotelId;
+      const target: User = createTarget(Role.STAFF, hotelId);
+      const staffToken: string = sign({ sub: targetId });
+      await request(server)
+        .patch(`/users/staff/${targetId}/status`)
+        .set('Authorization', `Bearer ${sign({ sub: userId })}`)
+        .send({ status: UserStatus.INACTIVE })
+        .expect(200);
+      currentUser = target;
+      await request(server)
+        .get('/users/me')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .expect(401);
+      await request(server)
+        .post('/auth/login')
+        .send({ username: target.username, password })
+        .expect(401);
+      assert.equal(userStatusWrites, 1);
+    });
+  });
+
+  void describe('Manager staff list and admin user list', (): void => {
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const otherHotelId: string = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+
+    function createListedUser(
+      index: number,
+      role: Role,
+      hotel: string | null,
+      status: UserStatus = UserStatus.ACTIVE,
+    ): User {
+      const user: User = new User();
+      user.id = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      user.username = `user-${String(index).padStart(3, '0')}`;
+      user.fullName = `Người dùng ${index}`;
+      user.email = `user-${index}@example.com`;
+      user.phone = null;
+      user.role = role;
+      user.status = status;
+      user.hotelId = hotel;
+      user.passwordHash = 'private-hash';
+      return user;
+    }
+
+    function readUserPage(body: unknown): { users: unknown[]; total: number } {
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('users' in body && Array.isArray(body.users));
+      assert.ok('total' in body && typeof body.total === 'number');
+      return { users: body.users, total: body.total };
+    }
+
+    beforeEach((): void => {
+      assert.ok(currentUser);
+      currentUser.role = Role.MANAGER;
+      currentUser.hotelId = hotelId;
+      // Đảo thứ tự đầu vào để xác nhận phân trang có thứ tự ổn định.
+      listedUsers = [];
+      for (let index: number = 12; index >= 1; index -= 1) {
+        const status: UserStatus =
+          index % 2 === 0 ? UserStatus.INACTIVE : UserStatus.ACTIVE;
+        listedUsers.push(createListedUser(index, Role.STAFF, hotelId, status));
+      }
+      listedUsers.push(createListedUser(13, Role.STAFF, otherHotelId));
+      listedUsers.push(createListedUser(14, Role.MANAGER, hotelId));
+      listedUsers.push(createListedUser(15, Role.CUSTOMER, null));
+      listedUsers.push(createListedUser(16, Role.ADMIN, null));
+    });
+
+    void it('returns only staff of the manager hotel, with stable pages and full total and no secrets', async (): Promise<void> => {
+      const token: string = sign({ sub: userId });
+      const first: request.Response = await request(server)
+        .get('/users/staff')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const firstPage = readUserPage(first.body);
+      assert.equal(firstPage.total, 12);
+      assert.equal(firstPage.users.length, 10);
+      for (let index: number = 0; index < firstPage.users.length; index += 1) {
+        const user: unknown = firstPage.users[index];
+        assert.ok(typeof user === 'object' && user !== null);
+        assert.ok('role' in user && user.role === Role.STAFF);
+        assert.ok('hotelId' in user && user.hotelId === hotelId);
+        assert.ok(
+          'username' in user &&
+            user.username === `user-${String(index + 1).padStart(3, '0')}`,
+        );
+        assert.deepEqual(
+          Object.keys(user).sort(),
+          [
+            'id',
+            'username',
+            'fullName',
+            'email',
+            'phone',
+            'role',
+            'status',
+            'hotelId',
+          ].sort(),
+        );
+      }
+      const second: request.Response = await request(server)
+        .get('/users/staff?page=2')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const secondPage = readUserPage(second.body);
+      assert.equal(secondPage.total, 12);
+      assert.equal(secondPage.users.length, 2);
+      assert.ok(!JSON.stringify(secondPage.users).includes('private-hash'));
+      const pastEnd: request.Response = await request(server)
+        .get('/users/staff?page=3')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      assert.deepEqual(pastEnd.body, { users: [], total: 12 });
+    });
+
+    void it('rejects manager attempts to supply hotel, role, status or user scope in the query', async (): Promise<void> => {
+      const token: string = sign({ sub: userId });
+      for (const query of [
+        { hotelId: otherHotelId },
+        { role: Role.ADMIN },
+        { status: UserStatus.ACTIVE },
+        { userId: userId },
+      ]) {
+        await request(server)
+          .get('/users/staff')
+          .query(query)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(400);
+      }
+      assert.equal(userListReads, 0);
+    });
+
+    void it('lists every role and hotel for admins and paginates beyond the first ten users', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.ADMIN;
+      currentUser.hotelId = null;
+      const token: string = sign({ sub: userId });
+      const first: request.Response = await request(server)
+        .get('/users')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const firstPage = readUserPage(first.body);
+      assert.equal(firstPage.total, 16);
+      assert.equal(firstPage.users.length, 10);
+      const second: request.Response = await request(server)
+        .get('/users?page=2')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const secondPage = readUserPage(second.body);
+      assert.equal(secondPage.total, 16);
+      assert.equal(secondPage.users.length, 6);
+      const all: unknown[] = firstPage.users.concat(secondPage.users);
+      for (const role of [
+        Role.CUSTOMER,
+        Role.STAFF,
+        Role.MANAGER,
+        Role.ADMIN,
+      ]) {
+        assert.ok(
+          all.some(
+            (user: unknown): boolean =>
+              typeof user === 'object' &&
+              user !== null &&
+              'role' in user &&
+              user.role === role,
+          ),
+        );
+      }
+      assert.ok(!JSON.stringify(all).includes('password'));
+      const pastEnd: request.Response = await request(server)
+        .get('/users?page=3')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      assert.deepEqual(pastEnd.body, { users: [], total: 16 });
+    });
+
+    void it('combines admin filters with AND and returns matching totals across all pages', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.ADMIN;
+      currentUser.hotelId = null;
+      const token: string = sign({ sub: userId });
+      const filtered: request.Response = await request(server)
+        .get('/users')
+        .query({ role: Role.STAFF, status: UserStatus.INACTIVE, hotelId })
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const page = readUserPage(filtered.body);
+      assert.equal(page.total, 6);
+      assert.equal(page.users.length, 6);
+      for (const user of page.users) {
+        assert.ok(typeof user === 'object' && user !== null);
+        assert.ok('role' in user && user.role === Role.STAFF);
+        assert.ok('status' in user && user.status === UserStatus.INACTIVE);
+        assert.ok('hotelId' in user && user.hotelId === hotelId);
+      }
+      const hotelOnly: request.Response = await request(server)
+        .get('/users')
+        .query({ hotelId })
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      assert.equal(readUserPage(hotelOnly.body).total, 13);
+      for (const role of [Role.CUSTOMER, Role.MANAGER, Role.ADMIN]) {
+        const byRole: request.Response = await request(server)
+          .get('/users')
+          .query({ role })
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        assert.equal(readUserPage(byRole.body).total, 1);
+      }
+      const empty: request.Response = await request(server)
+        .get('/users')
+        .query({ role: Role.ADMIN, hotelId })
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      assert.deepEqual(empty.body, { users: [], total: 0 });
+    });
+
+    void it('requires authentication and denies roles outside each endpoint policy', async (): Promise<void> => {
+      await request(server).get('/users').expect(401);
+      await request(server).get('/users/staff').expect(401);
+      assert.ok(currentUser);
+      const token: string = sign({ sub: userId });
+      for (const role of [Role.CUSTOMER, Role.STAFF, Role.ADMIN]) {
+        currentUser.role = role;
+        await request(server)
+          .get('/users/staff')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+      }
+      for (const role of [Role.CUSTOMER, Role.STAFF, Role.MANAGER]) {
+        currentUser.role = role;
+        await request(server)
+          .get('/users')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+      }
+      currentUser.hotelId = null;
+      await request(server)
+        .get('/users/staff')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      assert.equal(userListReads, 0);
+    });
+
+    void it('uses current database role and hotel assignment instead of stale JWT claims', async (): Promise<void> => {
+      assert.ok(currentUser);
+      const staleAdmin: string = sign({
+        sub: userId,
+        role: Role.ADMIN,
+        hotelId,
+      });
+      await request(server)
+        .get('/users')
+        .set('Authorization', `Bearer ${staleAdmin}`)
+        .expect(403);
+      currentUser.hotelId = otherHotelId;
+      const response: request.Response = await request(server)
+        .get('/users/staff')
+        .set('Authorization', `Bearer ${staleAdmin}`)
+        .expect(200);
+      const page = readUserPage(response.body);
+      assert.equal(page.total, 1);
+      const user: unknown = page.users[0];
+      assert.ok(
+        typeof user === 'object' &&
+          user !== null &&
+          'hotelId' in user &&
+          user.hotelId === otherHotelId,
+      );
+    });
+
+    void it('rejects inactive or deleted principals before user list queries', async (): Promise<void> => {
+      assert.ok(currentUser);
+      const token: string = sign({ sub: userId });
+      currentUser.status = UserStatus.INACTIVE;
+      await request(server)
+        .get('/users/staff')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(401);
+      await request(server)
+        .get('/users')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(401);
+      currentUser = null;
+      await request(server)
+        .get('/users/staff')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(401);
+      assert.equal(userListReads, 0);
+    });
+
+    void it('validates page values for both lists and returns one validation message', async (): Promise<void> => {
+      assert.ok(currentUser);
+      const token: string = sign({ sub: userId });
+      for (const url of ['/users/staff', '/users']) {
+        currentUser.role = url === '/users' ? Role.ADMIN : Role.MANAGER;
+        for (const page of [
+          '0',
+          '-1',
+          '1.5',
+          'abc',
+          '',
+          '01',
+          '1e2',
+          '9007199254740991',
+        ]) {
+          const response: request.Response = await request(server)
+            .get(url)
+            .query({ page })
+            .set('Authorization', `Bearer ${token}`)
+            .expect(400);
+          const body: unknown = response.body;
+          assert.ok(
+            typeof body === 'object' &&
+              body !== null &&
+              'message' in body &&
+              typeof body.message === 'string',
+          );
+        }
+      }
+      assert.equal(userListReads, 0);
+    });
+
+    void it('rejects invalid admin filters and unsupported query fields before querying', async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.ADMIN;
+      const token: string = sign({ sub: userId });
+      for (const query of [
+        { role: 'ROOT' },
+        { role: '' },
+        { status: 'DISABLED' },
+        { status: '' },
+        { hotelId: 'not-a-uuid' },
+        { hotelId: '' },
+        { limit: '100' },
+        { passwordHash: 'private' },
+        { page: ['1', '2'] },
+      ]) {
+        const response: request.Response = await request(server)
+          .get('/users')
+          .query(query)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(400);
+        const body: unknown = response.body;
+        assert.ok(
+          typeof body === 'object' &&
+            body !== null &&
+            'message' in body &&
+            typeof body.message === 'string',
+        );
+      }
+      assert.equal(userListReads, 0);
+    });
+
+    void it('returns an empty staff page successfully and leaves the profile route unchanged', async (): Promise<void> => {
+      listedUsers = [];
+      const token: string = sign({ sub: userId });
+      await request(server)
+        .get('/users/staff')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200)
+        .expect({ users: [], total: 0 });
+      const profile: request.Response = await request(server)
+        .get('/users/me')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const body: unknown = profile.body;
+      assert.ok(
+        typeof body === 'object' &&
+          body !== null &&
+          'id' in body &&
+          body.id === userId &&
+          !('users' in body),
+      );
+    });
+  });
+
   void it('creates a review with the hotel from the URL and the author from context', async (): Promise<void> => {
     reviews = [];
     await request(server)
@@ -3702,6 +4388,236 @@ void describe('Library authentication with optional role authorization (no datab
     }
   });
 
+  void describe('Hotel cancellation policies', (): void => {
+    function prepareBooking(
+      status: BookingStatus,
+      hoursUntilStart: number,
+    ): Booking {
+      const booking: Booking = createBooking(
+        'ec0da97c-81b9-489b-a021-a836e2d450f3',
+        userId,
+        new Date().toISOString(),
+      );
+      booking.status = status;
+      booking.startTime = new Date(Date.now() + hoursUntilStart * 3600000);
+      booking.endTime = new Date(booking.startTime.getTime() + 3600000);
+      bookings = [booking];
+      return booking;
+    }
+
+    void it('quotes and applies each hotel hour threshold and percentage instead of fixed fees', async (): Promise<void> => {
+      const token: string = sign({ sub: userId });
+      const cases = [
+        { hours: 6, percent: 20, remaining: 7, fee: 0 },
+        { hours: 6, percent: 20, remaining: 5, fee: 40000 },
+        { hours: 12, percent: 25, remaining: 1, fee: 50000 },
+        { hours: 24, percent: 0, remaining: 1, fee: 0 },
+        { hours: 0, percent: 100, remaining: -1, fee: 200000 },
+      ];
+      for (const entry of cases) {
+        const booking: Booking = prepareBooking(
+          BookingStatus.ACCEPT,
+          entry.remaining,
+        );
+        hotels[0].freeCancellationHours = entry.hours;
+        hotels[0].cancellationFeePercent = entry.percent;
+        const writesBefore: number = bookingWrites.length;
+        const quoteResponse: request.Response = await request(server)
+          .get(`/bookings/${booking.id}/cancellation-quote`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        const quote: unknown = quoteResponse.body;
+        assert.ok(typeof quote === 'object' && quote !== null);
+        assert.ok('bookingId' in quote && quote.bookingId === booking.id);
+        assert.ok('hotelId' in quote && quote.hotelId === hotels[0].id);
+        assert.ok(
+          'freeCancellationHours' in quote &&
+            quote.freeCancellationHours === entry.hours,
+        );
+        assert.ok(
+          'cancellationFeePercent' in quote &&
+            quote.cancellationFeePercent === entry.percent,
+        );
+        assert.ok(
+          'estimatedCancellationFee' in quote &&
+            quote.estimatedCancellationFee === entry.fee,
+        );
+        assert.ok(
+          'freeCancellationUntil' in quote &&
+            quote.freeCancellationUntil ===
+              new Date(
+                booking.startTime.getTime() - entry.hours * 3600000,
+              ).toISOString(),
+        );
+        assert.ok(
+          !('user' in quote) &&
+            !('room' in quote) &&
+            !('passwordHash' in quote),
+        );
+        assert.equal(bookingWrites.length, writesBefore);
+        assert.equal(booking.status, BookingStatus.ACCEPT);
+        await request(server)
+          .patch(`/bookings/${booking.id}/cancel`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ expectedCancellationFee: entry.fee })
+          .expect(200);
+        assert.equal(booking.status, BookingStatus.CANCEL);
+        assert.equal(booking.cancellationFee, entry.fee);
+      }
+    });
+
+    void it('rejects an outdated confirmed amount after a hotel policy change and then accepts a fresh quote', async (): Promise<void> => {
+      const token: string = sign({ sub: userId });
+      const booking: Booking = prepareBooking(BookingStatus.ACCEPT, 1);
+      hotels[0].cancellationFeePercent = 20;
+      await request(server)
+        .get(`/bookings/${booking.id}/cancellation-quote`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      hotels[0].cancellationFeePercent = 50;
+      await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ expectedCancellationFee: 40000 })
+        .expect(409);
+      assert.equal(booking.status, BookingStatus.ACCEPT);
+      assert.equal(booking.cancellationFee, 0);
+      assert.equal(bookingWrites.length, 0);
+      const response: request.Response = await request(server)
+        .get(`/bookings/${booking.id}/cancellation-quote`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok(
+        'estimatedCancellationFee' in body &&
+          body.estimatedCancellationFee === 100000,
+      );
+      await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ expectedCancellationFee: 100000 })
+        .expect(200);
+      hotels[0].cancellationFeePercent = 80;
+      await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ expectedCancellationFee: 160000 })
+        .expect(409);
+      assert.equal(booking.cancellationFee, 100000);
+      assert.equal(bookingWrites.length, 1);
+    });
+
+    void it('does not cancel for a different price when staff approves after a pending quote', async (): Promise<void> => {
+      const booking: Booking = prepareBooking(BookingStatus.PENDING, 1);
+      const token: string = sign({ sub: userId });
+      const response: request.Response = await request(server)
+        .get(`/bookings/${booking.id}/cancellation-quote`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok(
+        'estimatedCancellationFee' in body &&
+          body.estimatedCancellationFee === 0,
+      );
+      booking.status = BookingStatus.ACCEPT;
+      await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ expectedCancellationFee: 0 })
+        .expect(409);
+      assert.equal(booking.status, BookingStatus.ACCEPT);
+      assert.equal(bookingWrites.length, 0);
+    });
+
+    void it('allows free pending cancellation and cancellation at an inactive hotel', async (): Promise<void> => {
+      const booking: Booking = prepareBooking(BookingStatus.PENDING, -1);
+      hotels[0].status = HotelStatus.INACTIVE;
+      hotels[0].freeCancellationHours = 48;
+      hotels[0].cancellationFeePercent = 100;
+      const token: string = sign({ sub: userId });
+      await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ expectedCancellationFee: 0 })
+        .expect(200);
+      assert.equal(booking.cancellationFee, 0);
+    });
+
+    void it('protects quotes and cancellations with authentication, ownership and booking status', async (): Promise<void> => {
+      const booking: Booking = prepareBooking(BookingStatus.ACCEPT, 1);
+      const token: string = sign({ sub: userId });
+      await request(server)
+        .get(`/bookings/${booking.id}/cancellation-quote`)
+        .expect(401);
+      await request(server).patch(`/bookings/${booking.id}/cancel`).expect(401);
+      await request(server)
+        .get('/bookings/invalid/cancellation-quote')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(400);
+      await request(server)
+        .get(
+          '/bookings/00000000-0000-4000-8000-000000000001/cancellation-quote',
+        )
+        .set('Authorization', `Bearer ${token}`)
+        .expect(404);
+      booking.userId = 'another-user';
+      await request(server)
+        .get(`/bookings/${booking.id}/cancellation-quote`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      booking.userId = userId;
+      for (const status of [BookingStatus.CANCEL, BookingStatus.EXPIRED]) {
+        booking.status = status;
+        await request(server)
+          .get(`/bookings/${booking.id}/cancellation-quote`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(409);
+        await request(server)
+          .patch(`/bookings/${booking.id}/cancel`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(409);
+      }
+      assert.equal(bookingWrites.length, 0);
+    });
+
+    void it('rejects invalid expected fees and injected policy fields without changing the booking', async (): Promise<void> => {
+      const booking: Booking = prepareBooking(BookingStatus.ACCEPT, 1);
+      const token: string = sign({ sub: userId });
+      const invalidBodies: object[] = [
+        { expectedCancellationFee: null },
+        { expectedCancellationFee: -1 },
+        { expectedCancellationFee: 1.5 },
+        { expectedCancellationFee: '0' },
+        { expectedCancellationFee: 2147483648 },
+        { expectedCancellationFee: 0, cancellationFee: 0 },
+        { expectedCancellationFee: 0, cancellationFeePercent: 0 },
+        { expectedCancellationFee: 0, freeCancellationHours: 0 },
+        { expectedCancellationFee: 0, userId },
+      ];
+      for (const body of invalidBodies) {
+        await request(server)
+          .patch(`/bookings/${booking.id}/cancel`)
+          .set('Authorization', `Bearer ${token}`)
+          .send(body)
+          .expect(400);
+      }
+      await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ expectedCancellationFee: 0 })
+        .expect(409);
+      assert.equal(booking.status, BookingStatus.ACCEPT);
+      assert.equal(booking.cancellationFee, 0);
+      assert.equal(bookingWrites.length, 0);
+    });
+  });
+
   void it('returns display names when cancelling an owned booking without leaking relations', async (): Promise<void> => {
     const token: string = sign({ sub: userId });
     for (const status of [BookingStatus.PENDING, BookingStatus.ACCEPT]) {
@@ -3711,6 +4627,8 @@ void describe('Library authentication with optional role authorization (no datab
         '2026-11-25T03:00:00Z',
       );
       booking.status = status;
+      booking.startTime = new Date(Date.now() + 3600000);
+      booking.endTime = new Date(booking.startTime.getTime() + 3600000);
       bookings = [booking];
       const response: request.Response = await request(server)
         .patch(`/bookings/${booking.id}/cancel`)

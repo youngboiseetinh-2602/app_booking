@@ -24,6 +24,8 @@ import type { RoomResponeDto } from '../rooms/dto/roomRespone.dto';
 import { OrderedValidationPipe } from '../common/pipes/ordered-validation.pipe';
 import { BookingsPolicy } from '../authorization/policies/bookings.policy';
 import { BookingStatus } from '../common/enums/booking-status.enum';
+import { CancelBookingDto } from './dto/cancelBooking.dto';
+import type { CancellationQuoteDto } from './dto/cancellationQuote.dto';
 
 @Controller('bookings')
 export class BookingsController {
@@ -78,10 +80,19 @@ export class BookingsController {
   }
 
   @Authenticate()
+  @Get(':id/cancellation-quote')
+  getCancellationQuote(
+    @Param('id', new ParseUUIDPipe()) bookingId: string,
+  ): Promise<CancellationQuoteDto> {
+    return this.bookingsService.getCancellationQuote(bookingId);
+  }
+
+  @Authenticate()
   @Patch(':id/cancel')
   cancelMyBooking(
     @Param('id', new ParseUUIDPipe()) bookingId: string,
+    @Body(new OrderedValidationPipe()) dto: CancelBookingDto,
   ): Promise<BookingResponeDto> {
-    return this.bookingsService.cancelMyBooking(bookingId);
+    return this.bookingsService.cancelMyBooking(bookingId, dto);
   }
 }
