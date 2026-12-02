@@ -19,6 +19,8 @@ function SidebarContent({ user, close }: { user: User; close?: () => void }) {
   const account = url.pathname === '/tai-khoan';
   const history = url.pathname === '/lich-su-dat-phong';
   const reviews = url.pathname === '/danh-gia-cua-toi';
+  const staffBookings = url.pathname === '/nhan-vien/booking';
+  const staffRooms = url.pathname === '/nhan-vien/phong';
 
   return <div className="sidebar-content">
     <div className="sidebar-brand-row"><Brand />{close && <button className="icon-button" aria-label="Đóng menu điều hướng" onClick={close}><Icon name="close" size={22} /></button>}</div>
@@ -27,6 +29,7 @@ function SidebarContent({ user, close }: { user: User; close?: () => void }) {
       <span className="sidebar-section-label">KHÁM PHÁ CÙNG LÁ</span>
       <Link to="/" onClick={close} className={home ? 'sidebar-link active' : 'sidebar-link'} aria-current={home ? 'page' : undefined}><Icon name="home" /><span>Khám phá</span><Icon name="chevron" size={14} /></Link>
       <Link to="/dat-phong" onClick={close} className={hotels ? 'sidebar-link active' : 'sidebar-link'} aria-current={hotels ? 'page' : undefined}><Icon name="hotel" /><span>Đặt phòng</span><Icon name="chevron" size={14} /></Link>
+      {user.role === 'STAFF' && user.hotelId && <><span className="sidebar-section-label account-section-label">CÔNG VIỆC KHÁCH SẠN</span><Link to="/nhan-vien/booking" onClick={close} className={staffBookings ? 'sidebar-link active' : 'sidebar-link'} aria-current={staffBookings ? 'page' : undefined}><Icon name="clock" /><span>Booking khách sạn</span><Icon name="chevron" size={14} /></Link><Link to="/nhan-vien/phong" onClick={close} className={staffRooms ? 'sidebar-link active' : 'sidebar-link'} aria-current={staffRooms ? 'page' : undefined}><Icon name="hotel" /><span>Quản lý phòng</span><Icon name="chevron" size={14} /></Link></>}
       <span className="sidebar-section-label account-section-label">TÀI KHOẢN</span>
       <Link to="/lich-su-dat-phong" onClick={close} className={history ? 'sidebar-link active' : 'sidebar-link'} aria-current={history ? 'page' : undefined}><Icon name="clock" /><span>Lịch sử đặt phòng</span><Icon name="chevron" size={14} /></Link>
       <Link to="/danh-gia-cua-toi" onClick={close} className={reviews ? 'sidebar-link active' : 'sidebar-link'} aria-current={reviews ? 'page' : undefined}><Icon name="star" /><span>Đánh giá của tôi</span><Icon name="chevron" size={14} /></Link>

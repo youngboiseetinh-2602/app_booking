@@ -28,8 +28,9 @@ function isMoney(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-function parseBooking(data: unknown, userId: string): PersonalBooking {
-  if (!isRecord(data) || typeof data.id !== 'string' || !data.id || data.userId !== userId ||
+export function parseBooking(data: unknown, userId?: string): PersonalBooking {
+  if (!isRecord(data) || typeof data.id !== 'string' || !data.id || typeof data.userId !== 'string' || !data.userId ||
+    (userId !== undefined && data.userId !== userId) ||
     typeof data.userName !== 'string' || typeof data.hotelId !== 'string' || !data.hotelId ||
     typeof data.hotelName !== 'string' || !data.hotelName.trim() ||
     typeof data.roomId !== 'string' || !data.roomId || typeof data.roomName !== 'string' ||
@@ -40,7 +41,7 @@ function parseBooking(data: unknown, userId: string): PersonalBooking {
     (data.status !== 'PENDING' && data.status !== 'ACCEPT' && data.status !== 'CANCEL' && data.status !== 'EXPIRED') ||
     (data.cancelledAt !== null && !isDate(data.cancelledAt))) invalidResponse();
   return {
-    id: data.id, userId, userName: data.userName, hotelId: data.hotelId, hotelName: data.hotelName,
+    id: data.id, userId: data.userId, userName: data.userName, hotelId: data.hotelId, hotelName: data.hotelName,
     roomId: data.roomId, roomName: data.roomName, roomTypeName: data.roomTypeName, guestCount: data.guestCount,
     startTime: data.startTime, endTime: data.endTime, totalPrice: data.totalPrice, status: data.status,
     cancellationFee: data.cancellationFee, createdAt: data.createdAt, cancelledAt: data.cancelledAt,
