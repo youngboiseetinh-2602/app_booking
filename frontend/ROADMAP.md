@@ -49,7 +49,7 @@ Nghiệm thu quản trị: ADMIN chọn đúng khách sạn trước thao tác; 
 - Backend và PostgreSQL hoạt động; có tài khoản kiểm thử cho `CUSTOMER`, `STAFF`, `MANAGER`, `ADMIN` với `hotelId` phù hợp. Không tự chạy migration/seed trên dữ liệu đang dùng để kiểm tra frontend.
 - Mã nguồn backend trong working tree là cơ sở đối chiếu contract; nhiều API hiện có chưa phản ánh trong README gốc. Xác minh DTO, thông báo lỗi, nghiệp vụ và quyền qua service/policy.
 - Vite local dùng proxy; bản build khi triển khai cần reverse proxy `/api` hoặc API origin có CORS tương ứng.
-- Báo cáo doanh thu, quản lý toàn bộ tài khoản, thanh toán, tải ảnh và hosting nằm ngoài kế hoạch 3 ngày này. `ReportsController` hiện chưa có endpoint nghiệp vụ.
+- Báo cáo doanh thu, thanh toán, tải ảnh và hosting nằm ngoài kế hoạch 3 ngày này. Quản lý tài khoản đã bổ sung danh sách ADMIN và đổi trạng thái ADMIN/MANAGER theo yêu cầu; các nghiệp vụ hồ sơ, quyền và xóa tài khoản chưa có giao diện. `ReportsController` hiện chưa có endpoint nghiệp vụ.
 
 ## Theo dõi trạng thái
 
@@ -58,6 +58,6 @@ Nghiệm thu quản trị: ADMIN chọn đúng khách sạn trước thao tác; 
 | Bộ 8 tài liệu từ ZIP, gồm 5 skill | Đã nhập; README được bổ sung hướng dẫn ứng dụng |
 | Ngày 1 — Đăng ký, đăng nhập, trang chính | Đã triển khai; chờ nghiệm thu API/database thật |
 | Ngày 2 — Booking, hồ sơ, đánh giá | Đã có chi tiết khách sạn/loại phòng, xem/sửa hồ sơ, tạo booking, lịch sử/chi tiết và hủy booking cá nhân; đã có xem/viết đánh giá khách sạn, xem/sửa đánh giá cá nhân; chờ nghiệm thu các luồng ghi với database thật |
-| Ngày 3 — Quản trị và bàn giao | Đã có giao diện STAFF: booking khách sạn, bộ lọc/tổng số/phân trang, chi tiết/duyệt/từ chối và cập nhật phòng theo khách sạn phụ trách; MANAGER/ADMIN chưa triển khai; chờ nghiệm thu thao tác với database thật |
+| Ngày 3 — Quản trị và bàn giao | Đã có STAFF và MANAGER: cập nhật khách sạn, tạo/sửa loại phòng, tạo/cập nhật phòng, danh sách/phân trang và tạo STAFF; đã thêm chỉnh sửa trạng thái STAFF cho MANAGER và danh sách/chỉnh sửa trạng thái tài khoản toàn hệ thống cho ADMIN; các phần quản trị khách sạn của ADMIN chưa triển khai; chờ nghiệm thu thao tác với database thật |
 
 Test dùng API mô phỏng và build thành công không thay thế nghiệm thu backend thật. Sau mỗi ngày cập nhật trạng thái, kiểm tra thực sự đã chạy và các phụ thuộc còn chờ.

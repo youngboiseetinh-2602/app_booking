@@ -34,11 +34,11 @@ import { RoomResponeDto } from '../rooms/dto/roomRespone.dto';
 import { RoomType } from '../room-types/entities/room-type.entity';
 import { Hotel } from '../hotels/entities/hotel.entity';
 import { calculatePaginationOffset } from '../common/utils/pagination.util';
+import { CancelBookingDto } from './dto/cancelBooking.dto';
+import { CancellationQuoteDto } from './dto/cancellationQuote.dto';
 
 @Injectable()
 export class BookingsService {
-  private readonly acceptedCancellationFeePercent: number = 30;
-
   constructor(
     @InjectRepository(Booking)
     private readonly bookingsRepository: Repository<Booking>,
@@ -265,46 +265,78 @@ export class BookingsService {
     return 'Cập nhật trạng thái booking thành công';
   }
 
-  async cancelMyBooking(bookingId: string): Promise<BookingResponeDto> {
+  async getCancellationQuote(bookingId: string): Promise<CancellationQuoteDto> {
+    const currentUser: AuthenticatedUser =
+      this.authenticationContext.requireUser();
+    return this.bookingsRepository.manager.transaction(
+      'READ COMMITTED',
+      async (manager: EntityManager): Promise<CancellationQuoteDto> => {
+        const booking: Booking = await this.findOwnedBookingForCancellation(
+          manager,
+          bookingId,
+          currentUser.id,
+          'pessimistic_read',
+        );
+        const hotel: Hotel = await this.findCancellationHotel(manager, booking);
+        const quotedAt: Date = new Date();
+        const response: CancellationQuoteDto = new CancellationQuoteDto();
+        response.bookingId = booking.id;
+        response.hotelId = hotel.id;
+        response.status = booking.status;
+        response.startTime = booking.startTime;
+        response.totalPrice = booking.totalPrice;
+        response.freeCancellationHours = hotel.freeCancellationHours;
+        response.cancellationFeePercent = hotel.cancellationFeePercent;
+        response.freeCancellationUntil = new Date(
+          booking.startTime.getTime() - hotel.freeCancellationHours * 3600000,
+        );
+        response.estimatedCancellationFee = this.calculateCancellationFee(
+          booking,
+          hotel,
+          quotedAt,
+        );
+        response.quotedAt = quotedAt;
+        return response;
+      },
+    );
+  }
+
+  async cancelMyBooking(
+    bookingId: string,
+    dto: CancelBookingDto = {},
+  ): Promise<BookingResponeDto> {
     const currentUser: AuthenticatedUser =
       this.authenticationContext.requireUser();
     return this.bookingsRepository.manager.transaction(
       'READ COMMITTED',
       async (manager: EntityManager): Promise<BookingResponeDto> => {
         const repository: Repository<Booking> = manager.getRepository(Booking);
-        // Khóa cùng bản ghi với luồng staff duyệt để tính phí theo trạng thái mới nhất.
-        const booking: Booking | null = await repository.findOne({
-          where: { id: bookingId },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (booking === null) {
-          throw new NotFoundException('Không tìm thấy booking');
-        }
-        if (booking.userId !== currentUser.id) {
-          throw new ForbiddenException(
-            'Bạn chỉ được hủy booking của chính mình',
-          );
-        }
+        // Khóa cùng bản ghi với luồng staff duyệt, đọc chính sách hiện tại trong transaction.
+        const booking: Booking = await this.findOwnedBookingForCancellation(
+          manager,
+          bookingId,
+          currentUser.id,
+          'pessimistic_write',
+        );
+        const hotel: Hotel = await this.findCancellationHotel(manager, booking);
+        const cancelledAt: Date = new Date();
+        const cancellationFee: number = this.calculateCancellationFee(
+          booking,
+          hotel,
+          cancelledAt,
+        );
         if (
-          booking.status !== BookingStatus.PENDING &&
-          booking.status !== BookingStatus.ACCEPT
+          dto.expectedCancellationFee !== undefined &&
+          dto.expectedCancellationFee !== cancellationFee
         ) {
           throw new ConflictException(
-            'Chỉ được hủy booking đang PENDING hoặc ACCEPT',
-          );
-        }
-
-        let cancellationFee: number = 0;
-        if (booking.status === BookingStatus.ACCEPT) {
-          // Tiền lưu dạng số nguyên nên làm tròn phí đến đơn vị tiền gần nhất.
-          cancellationFee = Math.round(
-            (booking.totalPrice * this.acceptedCancellationFeePercent) / 100,
+            'Phí hủy đã thay đổi. Vui lòng xem lại chính sách và xác nhận lại.',
           );
         }
 
         booking.status = BookingStatus.CANCEL;
         booking.cancellationFee = cancellationFee;
-        booking.cancelledAt = new Date();
+        booking.cancelledAt = cancelledAt;
         await repository.save(booking);
 
         // Tải tên hiển thị sau khi lưu; khóa booking vẫn được giữ trong transaction.
@@ -319,6 +351,84 @@ export class BookingsService {
         }
         return this.toBookingResponeDto(responseBooking);
       },
+    );
+  }
+
+  private async findOwnedBookingForCancellation(
+    manager: EntityManager,
+    bookingId: string,
+    userId: string,
+    lockMode: 'pessimistic_read' | 'pessimistic_write',
+  ): Promise<Booking> {
+    const booking: Booking | null = await manager
+      .getRepository(Booking)
+      .findOne({
+        where: { id: bookingId },
+        lock: { mode: lockMode },
+      });
+    if (booking === null) {
+      throw new NotFoundException('Không tìm thấy booking');
+    }
+    if (booking.userId !== userId) {
+      throw new ForbiddenException('Bạn chỉ được hủy booking của chính mình');
+    }
+    if (
+      booking.status !== BookingStatus.PENDING &&
+      booking.status !== BookingStatus.ACCEPT
+    ) {
+      throw new ConflictException(
+        'Chỉ được hủy booking đang PENDING hoặc ACCEPT',
+      );
+    }
+    return booking;
+  }
+
+  private async findCancellationHotel(
+    manager: EntityManager,
+    booking: Booking,
+  ): Promise<Hotel> {
+    const room: Room | null = await manager.getRepository(Room).findOne({
+      where: { id: booking.roomId },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (room === null) {
+      throw new NotFoundException('Không tìm thấy phòng');
+    }
+    const roomType: RoomType | null = await manager
+      .getRepository(RoomType)
+      .findOne({
+        where: { id: room.roomTypeId },
+        lock: { mode: 'pessimistic_read' },
+      });
+    if (roomType === null) {
+      throw new NotFoundException('Không tìm thấy loại phòng');
+    }
+    const hotel: Hotel | null = await manager.getRepository(Hotel).findOne({
+      where: { id: roomType.hotelId },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (hotel === null) {
+      throw new NotFoundException('Không tìm thấy khách sạn');
+    }
+    return hotel;
+  }
+
+  private calculateCancellationFee(
+    booking: Booking,
+    hotel: Hotel,
+    cancelledAt: Date,
+  ): number {
+    if (booking.status === BookingStatus.PENDING) {
+      return 0;
+    }
+    const freeCancellationUntil: number =
+      booking.startTime.getTime() - hotel.freeCancellationHours * 3600000;
+    if (cancelledAt.getTime() <= freeCancellationUntil) {
+      return 0;
+    }
+    // Chỉ dùng tổng tiền đã ghi nhận, làm tròn phí đến đơn vị tiền gần nhất.
+    return Math.round(
+      (booking.totalPrice * hotel.cancellationFeePercent) / 100,
     );
   }
 

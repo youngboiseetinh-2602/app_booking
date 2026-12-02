@@ -9,7 +9,13 @@ import {
 import { AuthenticationContext, PasswordHasher } from '@nestjs/authentication';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository, type UpdateResult } from 'typeorm';
+import {
+  QueryFailedError,
+  Repository,
+  type FindManyOptions,
+  type FindOptionsWhere,
+  type UpdateResult,
+} from 'typeorm';
 import { Role } from '../common/enums/role.enum';
 import { UserStatus } from '../common/enums/user-status.enum';
 import { RegisterDto } from './dto/register.dto';
@@ -17,6 +23,11 @@ import { User } from './entities/user.entity';
 import { UserResponeDto } from './dto/userRespone.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { Hotel } from '../hotels/entities/hotel.entity';
+import { PaginationQueryDto } from '../common/dto/paginationQuery.dto';
+import { calculatePaginationOffset } from '../common/utils/pagination.util';
+import { UserFilterDto } from './dto/userFilter.dto';
+import { UsersResponeDto } from './dto/usersRespone.dto';
+import { UpdateUserStatusDto } from './dto/updateUserStatus.dto';
 
 @Injectable()
 export class UsersService {
@@ -28,6 +39,97 @@ export class UsersService {
     @InjectRepository(Hotel)
     private readonly hotelsRepository: Repository<Hotel>,
   ) {}
+
+  async getHotelStaff(dto: PaginationQueryDto = {}): Promise<UsersResponeDto> {
+    const manager: AuthenticatedUser = this.authenticationContext.requireUser();
+    if (manager.role !== Role.MANAGER) {
+      throw new ForbiddenException(
+        'Chỉ manager mới được xem nhân viên khách sạn',
+      );
+    }
+    if (manager.hotelId === null) {
+      throw new ForbiddenException('Manager chưa được phân công khách sạn');
+    }
+
+    const query: FindManyOptions<User> = this.createUserListQuery(dto.page);
+    // Chỉ STAFF của khách sạn trong context, không nhận hotelId/role từ client.
+    query.where = { hotelId: manager.hotelId, role: Role.STAFF };
+    return this.findUserPage(query);
+  }
+
+  async getAllUsers(dto: UserFilterDto = {}): Promise<UsersResponeDto> {
+    const admin: AuthenticatedUser = this.authenticationContext.requireUser();
+    if (admin.role !== Role.ADMIN) {
+      throw new ForbiddenException('Chỉ admin mới được xem toàn bộ tài khoản');
+    }
+
+    const where: FindOptionsWhere<User> = {};
+    if (dto.role !== undefined) {
+      where.role = dto.role;
+    }
+    if (dto.status !== undefined) {
+      where.status = dto.status;
+    }
+    if (dto.hotelId !== undefined) {
+      where.hotelId = dto.hotelId;
+    }
+    const query: FindManyOptions<User> = this.createUserListQuery(dto.page);
+    query.where = where;
+    return this.findUserPage(query);
+  }
+
+  private createUserListQuery(
+    pageValue: string | undefined,
+  ): FindManyOptions<User> {
+    let page: number = 1;
+    if (pageValue !== undefined) {
+      page = Number(pageValue);
+    }
+    const pageSize: number = 10;
+    const offset: number = calculatePaginationOffset(page, pageSize);
+    return {
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        role: true,
+        status: true,
+        hotelId: true,
+      },
+      order: { username: 'ASC', id: 'ASC' },
+      skip: offset,
+      take: pageSize,
+    };
+  }
+
+  private async findUserPage(
+    query: FindManyOptions<User>,
+  ): Promise<UsersResponeDto> {
+    const result: [User[], number] =
+      await this.usersRepository.findAndCount(query);
+    const users: User[] = result[0];
+    const total: number = result[1];
+    const responses: UserResponeDto[] = [];
+    for (const user of users) {
+      const response: UserResponeDto = new UserResponeDto();
+      response.id = user.id;
+      response.username = user.username;
+      response.fullName = user.fullName;
+      response.email = user.email;
+      response.phone = user.phone;
+      response.role = user.role;
+      response.status = user.status;
+      response.hotelId = user.hotelId;
+      responses.push(response);
+    }
+
+    const response: UsersResponeDto = new UsersResponeDto();
+    response.users = responses;
+    response.total = total;
+    return response;
+  }
 
   async register(dto: RegisterDto): Promise<string> {
     await this.createUser(dto, Role.CUSTOMER, null);
@@ -73,6 +175,72 @@ export class UsersService {
 
   findById(id: string): Promise<User | null> {
     return this.usersRepository.findOneBy({ id });
+  }
+
+  public async updateUserStatusByAdmin(
+    userId: string,
+    dto: UpdateUserStatusDto,
+  ): Promise<string> {
+    const admin: AuthenticatedUser = this.authenticationContext.requireUser();
+    if (admin.role !== Role.ADMIN) {
+      throw new ForbiddenException(
+        'Chỉ admin mới được cập nhật trạng thái tài khoản',
+      );
+    }
+
+    const where: FindOptionsWhere<User> = { id: userId };
+    return this.updateUserStatus(where, dto);
+  }
+
+  public async updateStaffStatus(
+    userId: string,
+    dto: UpdateUserStatusDto,
+  ): Promise<string> {
+    const manager: AuthenticatedUser = this.authenticationContext.requireUser();
+    if (manager.role !== Role.MANAGER) {
+      throw new ForbiddenException(
+        'Chỉ manager mới được cập nhật trạng thái nhân viên',
+      );
+    }
+    if (manager.hotelId === null) {
+      throw new ForbiddenException('Manager chưa được phân công khách sạn');
+    }
+
+    const where: FindOptionsWhere<User> = {
+      id: userId,
+      role: Role.STAFF,
+      hotelId: manager.hotelId,
+    };
+    return this.updateUserStatus(where, dto);
+  }
+
+  private async updateUserStatus(
+    where: FindOptionsWhere<User>,
+    dto: UpdateUserStatusDto,
+  ): Promise<string> {
+    if (
+      dto.status !== UserStatus.ACTIVE &&
+      dto.status !== UserStatus.INACTIVE
+    ) {
+      throw new BadRequestException(
+        'Trạng thái chỉ được là ACTIVE hoặc INACTIVE',
+      );
+    }
+
+    const updateData: UpdateUserStatusDto = new UpdateUserStatusDto();
+    updateData.status = dto.status;
+    // Giữ điều kiện role/hotelId ngay trong UPDATE để không cập nhật sai phạm vi.
+    const result: UpdateResult = await this.usersRepository.update(
+      where,
+      updateData,
+    );
+    if (result.affected !== 1) {
+      throw new NotFoundException(
+        'Không tìm thấy tài khoản trong phạm vi được phép cập nhật',
+      );
+    }
+
+    return 'Cập nhật trạng thái tài khoản thành công';
   }
 
   async updateProfile(dto: UpdateProfileDto): Promise<UserResponeDto> {

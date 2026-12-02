@@ -442,6 +442,7 @@ describe('BookingsService.getMyBooking', (): void => {
     let saveBooking: jest.SpiedFunction<Repository<Booking>['save']>;
     let bookingExists: jest.SpiedFunction<Repository<Booking>['exists']>;
     let findRoom: jest.SpiedFunction<Repository<Room>['findOne']>;
+    let findHotel: jest.SpiedFunction<Repository<Hotel>['findOne']>;
     let transaction: jest.SpiedFunction<EntityManager['transaction']>;
     const dto: BookingRequestDto = {
       roomId: '27ab2c50-c5c6-42cf-928a-140143c0d8f2',
@@ -463,14 +464,17 @@ describe('BookingsService.getMyBooking', (): void => {
       roomType.capacity = 2;
       roomType.pricePerHour = 100000;
       hotel = new HotelEntity();
+      hotel.id = 'hotel';
       hotel.status = HotelStatus.ACTIVE;
+      hotel.freeCancellationHours = 24;
+      hotel.cancellationFeePercent = 30;
       findRoom = jest
         .spyOn(manager.getRepository(RoomEntity), 'findOne')
         .mockResolvedValue(room);
       jest
         .spyOn(manager.getRepository(RoomTypeEntity), 'findOne')
         .mockResolvedValue(roomType);
-      jest
+      findHotel = jest
         .spyOn(manager.getRepository(HotelEntity), 'findOne')
         .mockResolvedValue(hotel);
       bookingExists = jest.spyOn(repository, 'exists').mockResolvedValue(false);
@@ -621,6 +625,7 @@ describe('BookingsService.getMyBooking', (): void => {
       let findBooking: jest.SpiedFunction<Repository<Booking>['findOne']>;
 
       beforeEach((): void => {
+        jest.useFakeTimers({ now: new Date('2099-12-01T02:00:00.000Z') });
         booking = new BookingEntity();
         booking.id = 'booking-id';
         booking.userId = currentUser.id;
@@ -638,6 +643,10 @@ describe('BookingsService.getMyBooking', (): void => {
           .spyOn(repository, 'findOne')
           .mockResolvedValue(booking);
         saveBooking.mockResolvedValue(booking);
+      });
+
+      afterEach((): void => {
+        jest.useRealTimers();
       });
 
       function cancel(): Promise<BookingResponeDto> {
@@ -681,7 +690,7 @@ describe('BookingsService.getMyBooking', (): void => {
         [100002, 30001],
         [0, 0],
       ])(
-        'charges 30 percent of accepted price %s, rounded to %s',
+        'charges the configured 30 percent for late cancellation of price %s, rounded to %s',
         async (totalPrice: number, expectedFee: number): Promise<void> => {
           booking.status = BookingStatus.ACCEPT;
           booking.totalPrice = totalPrice;
@@ -692,6 +701,154 @@ describe('BookingsService.getMyBooking', (): void => {
           expect(response.totalPrice).toBe(totalPrice);
           expect(response.cancelledAt).toBeInstanceOf(Date);
           expect(saveBooking).toHaveBeenCalledTimes(1);
+        },
+      );
+
+      it.each([
+        ['before', '2099-11-30T02:59:59.999Z', 0],
+        ['at', '2099-11-30T03:00:00.000Z', 0],
+        ['after', '2099-11-30T03:00:00.001Z', 60000],
+      ])(
+        'handles cancellation %s the hotel free deadline',
+        async (_label, now, fee): Promise<void> => {
+          jest.setSystemTime(new Date(now));
+          booking.status = BookingStatus.ACCEPT;
+          const response: BookingResponeDto = await cancel();
+          expect(response.cancellationFee).toBe(fee);
+          expect(response.cancelledAt).toEqual(new Date(now));
+        },
+      );
+
+      it.each([
+        [6, 20, 40000],
+        [12, 25, 50000],
+        [24, 80, 160000],
+        [0, 0, 0],
+        [0, 100, 200000],
+      ])(
+        'uses hotel policy %s hours and %s percent, producing fee %s',
+        async (hours: number, percent: number, fee: number): Promise<void> => {
+          booking.status = BookingStatus.ACCEPT;
+          booking.startTime = new Date('2099-12-01T01:00:00.000Z');
+          hotel.freeCancellationHours = hours;
+          hotel.cancellationFeePercent = percent;
+          roomType.pricePerHour = 900000;
+          const response: BookingResponeDto = await cancel();
+          expect(response.cancellationFee).toBe(fee);
+          expect(response.totalPrice).toBe(200000);
+        },
+      );
+
+      it('uses zero hours without replacing it with a default', async (): Promise<void> => {
+        booking.status = BookingStatus.ACCEPT;
+        hotel.freeCancellationHours = 0;
+        jest.setSystemTime(booking.startTime);
+        const response: BookingResponeDto = await cancel();
+        expect(response.cancellationFee).toBe(0);
+      });
+
+      it('quotes the current hotel policy and fee without changing the booking', async (): Promise<void> => {
+        booking.status = BookingStatus.ACCEPT;
+        hotel.freeCancellationHours = 6;
+        hotel.cancellationFeePercent = 25;
+        const quote = await context.run({ user: currentUser }, () =>
+          service.getCancellationQuote(booking.id),
+        );
+        expect(quote).toEqual({
+          bookingId: booking.id,
+          hotelId: hotel.id,
+          status: BookingStatus.ACCEPT,
+          startTime: booking.startTime,
+          totalPrice: 200000,
+          freeCancellationHours: 6,
+          cancellationFeePercent: 25,
+          freeCancellationUntil: new Date('2099-11-30T21:00:00.000Z'),
+          estimatedCancellationFee: 50000,
+          quotedAt: new Date('2099-12-01T02:00:00.000Z'),
+        });
+        expect(saveBooking).not.toHaveBeenCalled();
+        expect(booking.status).toBe(BookingStatus.ACCEPT);
+        expect(findBooking).toHaveBeenCalledWith({
+          where: { id: booking.id },
+          lock: { mode: 'pessimistic_read' },
+        });
+        expect(findHotel).toHaveBeenCalledWith({
+          where: { id: roomType.hotelId },
+          lock: { mode: 'pessimistic_read' },
+        });
+      });
+
+      it('keeps pending cancellations free even within the penalty period', async (): Promise<void> => {
+        hotel.freeCancellationHours = 48;
+        hotel.cancellationFeePercent = 100;
+        const response: BookingResponeDto = await cancel();
+        expect(response.cancellationFee).toBe(0);
+      });
+
+      it('requires confirmation again when the hotel changes the fee after the quote', async (): Promise<void> => {
+        booking.status = BookingStatus.ACCEPT;
+        const quote = await context.run({ user: currentUser }, () =>
+          service.getCancellationQuote(booking.id),
+        );
+        hotel.cancellationFeePercent = 50;
+        await expect(
+          context.run({ user: currentUser }, () =>
+            service.cancelMyBooking(booking.id, {
+              expectedCancellationFee: quote.estimatedCancellationFee,
+            }),
+          ),
+        ).rejects.toBeInstanceOf(ConflictException);
+        expect(booking.status).toBe(BookingStatus.ACCEPT);
+        expect(booking.cancellationFee).toBe(0);
+        expect(saveBooking).not.toHaveBeenCalled();
+      });
+
+      it('does not charge a new fee when time crosses the quoted free deadline', async (): Promise<void> => {
+        booking.status = BookingStatus.ACCEPT;
+        jest.setSystemTime(new Date('2099-11-30T03:00:00.000Z'));
+        const quote = await context.run({ user: currentUser }, () =>
+          service.getCancellationQuote(booking.id),
+        );
+        expect(quote.estimatedCancellationFee).toBe(0);
+        jest.setSystemTime(new Date('2099-11-30T03:00:00.001Z'));
+        await expect(
+          context.run({ user: currentUser }, () =>
+            service.cancelMyBooking(booking.id, { expectedCancellationFee: 0 }),
+          ),
+        ).rejects.toBeInstanceOf(ConflictException);
+        expect(saveBooking).not.toHaveBeenCalled();
+      });
+
+      it('saves the confirmed fee using the same policy as the quote', async (): Promise<void> => {
+        booking.status = BookingStatus.ACCEPT;
+        hotel.cancellationFeePercent = 20;
+        const quote = await context.run({ user: currentUser }, () =>
+          service.getCancellationQuote(booking.id),
+        );
+        const response = await context.run({ user: currentUser }, () =>
+          service.cancelMyBooking(booking.id, {
+            expectedCancellationFee: quote.estimatedCancellationFee,
+          }),
+        );
+        expect(response.cancellationFee).toBe(40000);
+      });
+
+      it.each(['room', 'roomType', 'hotel'])(
+        'does not cancel when %s cannot be read',
+        async (missing: string): Promise<void> => {
+          if (missing === 'room') {
+            findRoom.mockResolvedValue(null);
+          } else if (missing === 'roomType') {
+            jest
+              .spyOn(manager.getRepository(RoomTypeEntity), 'findOne')
+              .mockResolvedValue(null);
+          } else {
+            jest
+              .spyOn(manager.getRepository(HotelEntity), 'findOne')
+              .mockResolvedValue(null);
+          }
+          await expect(cancel()).rejects.toBeInstanceOf(NotFoundException);
+          expect(saveBooking).not.toHaveBeenCalled();
         },
       );
 
@@ -782,6 +939,7 @@ describe('BookingsService.getMyBooking', (): void => {
       }
 
       it('charges the accepted cancellation fee when staff accepts before the owner cancels', async (): Promise<void> => {
+        booking.startTime = new Date(Date.now() + 3600000);
         saveBooking.mockResolvedValue(booking);
         await update(BookingStatus.ACCEPT);
         const response: BookingResponeDto = await context.run(

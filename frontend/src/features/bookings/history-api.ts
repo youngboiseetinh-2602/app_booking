@@ -20,6 +20,19 @@ export interface PersonalBooking {
   cancelledAt: string | null;
 }
 
+export interface CancellationQuote {
+  bookingId: string;
+  hotelId: string;
+  status: 'PENDING' | 'ACCEPT';
+  startTime: string;
+  totalPrice: number;
+  freeCancellationHours: number;
+  cancellationFeePercent: number;
+  freeCancellationUntil: string;
+  estimatedCancellationFee: number;
+  quotedAt: string;
+}
+
 function isDate(value: unknown): value is string {
   return typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
 }
@@ -61,8 +74,22 @@ export async function getMyBookings(page: number, userId: string, token: string,
   return bookings;
 }
 
-export async function cancelMyBooking(booking: PersonalBooking, token: string, signal: AbortSignal): Promise<PersonalBooking> {
-  const data = await request(`/bookings/${encodeURIComponent(booking.id)}/cancel`, { method: 'PATCH', token, signal });
+export async function getCancellationQuote(booking: PersonalBooking, token: string, signal: AbortSignal): Promise<CancellationQuote> {
+  const data = await request(`/bookings/${encodeURIComponent(booking.id)}/cancellation-quote`, { token, signal });
+  if (!isRecord(data) || data.bookingId !== booking.id || data.hotelId !== booking.hotelId ||
+    (data.status !== 'PENDING' && data.status !== 'ACCEPT') || !isDate(data.startTime) ||
+    Date.parse(data.startTime) !== Date.parse(booking.startTime) || data.totalPrice !== booking.totalPrice ||
+    typeof data.freeCancellationHours !== 'number' || !Number.isInteger(data.freeCancellationHours) || data.freeCancellationHours < 0 || data.freeCancellationHours > 2_147_483_647 ||
+    typeof data.cancellationFeePercent !== 'number' || !Number.isInteger(data.cancellationFeePercent) || data.cancellationFeePercent < 0 || data.cancellationFeePercent > 100 ||
+    !isDate(data.freeCancellationUntil) || !isDate(data.quotedAt) || !isMoney(data.estimatedCancellationFee) || data.estimatedCancellationFee > booking.totalPrice ||
+    Date.parse(data.freeCancellationUntil) !== Date.parse(data.startTime) - data.freeCancellationHours * 3_600_000) invalidResponse();
+  return { bookingId: data.bookingId, hotelId: data.hotelId, status: data.status, startTime: data.startTime,
+    totalPrice: data.totalPrice, freeCancellationHours: data.freeCancellationHours, cancellationFeePercent: data.cancellationFeePercent,
+    freeCancellationUntil: data.freeCancellationUntil, estimatedCancellationFee: data.estimatedCancellationFee, quotedAt: data.quotedAt };
+}
+
+export async function cancelMyBooking(booking: PersonalBooking, expectedCancellationFee: number, token: string, signal: AbortSignal): Promise<PersonalBooking> {
+  const data = await request(`/bookings/${encodeURIComponent(booking.id)}/cancel`, { method: 'PATCH', body: { expectedCancellationFee }, token, signal });
   const cancelled = parseBooking(data, booking.userId);
   if (cancelled.id !== booking.id || cancelled.hotelId !== booking.hotelId || cancelled.roomId !== booking.roomId ||
     cancelled.status !== 'CANCEL' || cancelled.cancelledAt === null) invalidResponse();

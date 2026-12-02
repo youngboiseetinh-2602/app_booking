@@ -21,6 +21,9 @@ import { UserResponeDto } from './dto/userRespone.dto';
 import type { User } from './entities/user.entity';
 import type { UsersService } from './users.service';
 import type { Hotel } from '../hotels/entities/hotel.entity';
+import { PaginationQueryDto } from '../common/dto/paginationQuery.dto';
+import { UsersResponeDto } from './dto/usersRespone.dto';
+import { UpdateUserStatusDto } from './dto/updateUserStatus.dto';
 
 jest.unstable_mockModule('../hotels/entities/hotel.entity', () => ({
   Hotel: class Hotel {},
@@ -43,6 +46,7 @@ describe('UsersService.register', (): void => {
     save: (user: User) => Promise<User>;
     findOne: (options: FindOneOptions<User>) => Promise<User | null>;
     update: Repository<User>['update'];
+    findAndCount: Repository<User>['findAndCount'];
   }>;
   let service: UsersService;
   let hotelsRepository: jest.Mocked<{
@@ -65,6 +69,9 @@ describe('UsersService.register', (): void => {
     };
     repository = {
       exists: jest.fn<Repository<User>['exists']>().mockResolvedValue(false),
+      findAndCount: jest
+        .fn<Repository<User>['findAndCount']>()
+        .mockResolvedValue([[], 0]),
       findOne: jest.fn<Repository<User>['findOne']>().mockResolvedValue(null),
       update: jest
         .fn<Repository<User>['update']>()
@@ -82,6 +89,349 @@ describe('UsersService.register', (): void => {
       context,
       hotelsRepository as unknown as Repository<Hotel>,
     );
+  });
+
+  describe('user status updates', (): void => {
+    const admin: AuthenticatedUser = {
+      id: 'admin-id',
+      username: 'admin',
+      role: Role.ADMIN,
+      hotelId: null,
+    };
+    const manager: AuthenticatedUser = {
+      id: 'manager-id',
+      username: 'manager',
+      role: Role.MANAGER,
+      hotelId: 'assigned-hotel',
+    };
+
+    it.each([UserStatus.ACTIVE, UserStatus.INACTIVE])(
+      'allows admins to set %s and updates only status',
+      async (status: UserStatus): Promise<void> => {
+        const dto: UpdateUserStatusDto = { status };
+        Reflect.set(dto, 'role', Role.ADMIN);
+        Reflect.set(dto, 'hotelId', 'forged-hotel');
+        Reflect.set(dto, 'passwordHash', 'forged-hash');
+        const message: string = await context.run(
+          { user: admin },
+          (): Promise<string> =>
+            service.updateUserStatusByAdmin('target-id', dto),
+        );
+        expect(message).toBe('Cập nhật trạng thái tài khoản thành công');
+        expect(repository.update).toHaveBeenCalledWith(
+          { id: 'target-id' },
+          { status },
+        );
+        expect(repository.update).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each([UserStatus.ACTIVE, UserStatus.INACTIVE])(
+      'keeps manager staff and hotel scope inside the UPDATE when setting %s',
+      async (status: UserStatus): Promise<void> => {
+        const dto: UpdateUserStatusDto = { status };
+        Reflect.set(dto, 'hotelId', 'forged-hotel');
+        Reflect.set(dto, 'role', Role.ADMIN);
+        await context.run({ user: manager }, (): Promise<string> =>
+          service.updateStaffStatus('staff-id', dto),
+        );
+        expect(repository.update).toHaveBeenCalledWith(
+          { id: 'staff-id', role: Role.STAFF, hotelId: 'assigned-hotel' },
+          { status },
+        );
+      },
+    );
+
+    it.each([Role.CUSTOMER, Role.STAFF, Role.MANAGER])(
+      'denies %s calling the admin method directly',
+      async (role: Role): Promise<void> => {
+        await expect(
+          context.run({ user: { ...admin, role } }, (): Promise<string> =>
+            service.updateUserStatusByAdmin('target-id', {
+              status: UserStatus.INACTIVE,
+            }),
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(repository.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([Role.CUSTOMER, Role.STAFF, Role.ADMIN])(
+      'denies %s calling the manager method directly',
+      async (role: Role): Promise<void> => {
+        await expect(
+          context.run({ user: { ...manager, role } }, (): Promise<string> =>
+            service.updateStaffStatus('target-id', {
+              status: UserStatus.INACTIVE,
+            }),
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(repository.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('denies a manager without a hotel before writing', async (): Promise<void> => {
+      await expect(
+        context.run(
+          { user: { ...manager, hotelId: null } },
+          (): Promise<string> =>
+            service.updateStaffStatus('staff-id', {
+              status: UserStatus.INACTIVE,
+            }),
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects unauthenticated calls to both public methods', async (): Promise<void> => {
+      await expect(
+        service.updateUserStatusByAdmin('target-id', {
+          status: UserStatus.INACTIVE,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        service.updateStaffStatus('staff-id', { status: UserStatus.INACTIVE }),
+      ).rejects.toThrow();
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('returns not found when the target is missing or no longer in manager scope', async (): Promise<void> => {
+      repository.update.mockResolvedValue({
+        affected: 0,
+        raw: [],
+        generatedMaps: [],
+      });
+      await expect(
+        context.run({ user: admin }, (): Promise<string> =>
+          service.updateUserStatusByAdmin('missing-id', {
+            status: UserStatus.INACTIVE,
+          }),
+        ),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        context.run({ user: manager }, (): Promise<string> =>
+          service.updateStaffStatus('reassigned-staff-id', {
+            status: UserStatus.INACTIVE,
+          }),
+        ),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('rejects invalid status even when called without the controller', async (): Promise<void> => {
+      const dto: UpdateUserStatusDto = new UpdateUserStatusDto();
+      Reflect.set(dto, 'status', 'DISABLED');
+      await expect(
+        context.run({ user: admin }, (): Promise<string> =>
+          service.updateUserStatusByAdmin('target-id', dto),
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        context.run({ user: manager }, (): Promise<string> =>
+          service.updateStaffStatus('staff-id', dto),
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('propagates database failures instead of reporting success', async (): Promise<void> => {
+      const failure: Error = new Error('database unavailable');
+      repository.update.mockRejectedValue(failure);
+      await expect(
+        context.run({ user: manager }, (): Promise<string> =>
+          service.updateStaffStatus('staff-id', {
+            status: UserStatus.INACTIVE,
+          }),
+        ),
+      ).rejects.toBe(failure);
+    });
+  });
+
+  describe('user lists', (): void => {
+    const manager: AuthenticatedUser = {
+      id: 'manager-id',
+      username: 'manager',
+      role: Role.MANAGER,
+      hotelId: 'hotel-id',
+    };
+    const admin: AuthenticatedUser = {
+      id: 'admin-id',
+      username: 'admin',
+      role: Role.ADMIN,
+      hotelId: null,
+    };
+
+    it('restricts manager scope to staff in the context hotel even with extra DTO fields', async (): Promise<void> => {
+      const input: PaginationQueryDto = { page: '2' };
+      Reflect.set(input, 'hotelId', 'another-hotel');
+      Reflect.set(input, 'role', Role.ADMIN);
+      repository.findAndCount.mockResolvedValue([[], 23]);
+      const result: UsersResponeDto = await context.run(
+        { user: manager },
+        (): Promise<UsersResponeDto> => service.getHotelStaff(input),
+      );
+      expect(result).toEqual({ users: [], total: 23 });
+      expect(repository.findAndCount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { role: Role.STAFF, hotelId: manager.hotelId },
+          skip: 10,
+          take: 10,
+          order: { username: 'ASC', id: 'ASC' },
+        }),
+      );
+    });
+
+    it('allows admins to combine role, status and hotel filters for both data and total', async (): Promise<void> => {
+      repository.findAndCount.mockResolvedValue([[], 13]);
+      const response: UsersResponeDto = await context.run(
+        { user: admin },
+        (): Promise<UsersResponeDto> =>
+          service.getAllUsers({
+            page: '3',
+            role: Role.STAFF,
+            status: UserStatus.INACTIVE,
+            hotelId: 'hotel-id',
+          }),
+      );
+      expect(response).toEqual({ users: [], total: 13 });
+      expect(repository.findAndCount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            role: Role.STAFF,
+            status: UserStatus.INACTIVE,
+            hotelId: 'hotel-id',
+          },
+          skip: 20,
+          take: 10,
+        }),
+      );
+    });
+
+    it('returns only allowed DTO fields even if repository rows contain passwords or relations', async (): Promise<void> => {
+      const row: User = repository.create({
+        id: 'staff-id',
+        username: 'staff',
+        fullName: 'Nhân viên',
+        email: 'staff@example.com',
+        phone: null,
+        role: Role.STAFF,
+        status: UserStatus.INACTIVE,
+        hotelId: 'hotel-id',
+        passwordHash: 'private-hash',
+      });
+      Reflect.set(row, 'password', 'private-password');
+      Reflect.set(row, 'bookings', [{ secret: 'private-relation' }]);
+      repository.findAndCount.mockResolvedValue([[row], 12]);
+      const response: UsersResponeDto = await context.run(
+        { user: admin },
+        (): Promise<UsersResponeDto> => service.getAllUsers(),
+      );
+      expect(response).toBeInstanceOf(UsersResponeDto);
+      expect(response.total).toBe(12);
+      expect(response.users[0]).toBeInstanceOf(UserResponeDto);
+      expect(response.users[0]).toEqual({
+        id: row.id,
+        username: row.username,
+        fullName: row.fullName,
+        email: row.email,
+        phone: null,
+        role: Role.STAFF,
+        status: UserStatus.INACTIVE,
+        hotelId: 'hotel-id',
+      });
+      expect(repository.findAndCount.mock.calls[0][0]).toEqual({
+        where: {},
+        skip: 0,
+        take: 10,
+        order: { username: 'ASC', id: 'ASC' },
+        select: {
+          id: true,
+          username: true,
+          fullName: true,
+          email: true,
+          phone: true,
+          role: true,
+          status: true,
+          hotelId: true,
+        },
+      });
+    });
+
+    it('requires authentication for both list methods before querying', async (): Promise<void> => {
+      await expect(service.getHotelStaff()).rejects.toThrow();
+      await expect(service.getAllUsers()).rejects.toThrow();
+      expect(repository.findAndCount).not.toHaveBeenCalled();
+    });
+
+    it.each([Role.ADMIN, Role.CUSTOMER, Role.STAFF])(
+      'denies %s access to the manager staff list',
+      async (role: Role): Promise<void> => {
+        await expect(
+          context.run(
+            { user: { ...manager, role } },
+            (): Promise<UsersResponeDto> => service.getHotelStaff(),
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(repository.findAndCount).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([Role.MANAGER, Role.CUSTOMER, Role.STAFF])(
+      'denies %s access to the admin list',
+      async (role: Role): Promise<void> => {
+        await expect(
+          context.run(
+            { user: { ...admin, role } },
+            (): Promise<UsersResponeDto> => service.getAllUsers(),
+          ),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(repository.findAndCount).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects a manager without an assigned hotel', async (): Promise<void> => {
+      await expect(
+        context.run(
+          { user: { ...manager, hotelId: null } },
+          (): Promise<UsersResponeDto> => service.getHotelStaff(),
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(repository.findAndCount).not.toHaveBeenCalled();
+    });
+
+    it.each(['0', '-1', '1.5', 'invalid', 'Infinity', '9007199254740991'])(
+      'rejects invalid page %s before querying either list',
+      async (page: string): Promise<void> => {
+        await expect(
+          context.run({ user: manager }, (): Promise<UsersResponeDto> =>
+            service.getHotelStaff({ page }),
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          context.run({ user: admin }, (): Promise<UsersResponeDto> =>
+            service.getAllUsers({ page }),
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(repository.findAndCount).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns an empty page with zero total for no matches', async (): Promise<void> => {
+      await expect(
+        context.run({ user: manager }, (): Promise<UsersResponeDto> =>
+          service.getHotelStaff(),
+        ),
+      ).resolves.toEqual({ users: [], total: 0 });
+    });
+
+    it('propagates query failures instead of reporting an empty successful page', async (): Promise<void> => {
+      const failure: Error = new Error('database unavailable');
+      repository.findAndCount.mockRejectedValue(failure);
+      await expect(
+        context.run({ user: admin }, (): Promise<UsersResponeDto> =>
+          service.getAllUsers(),
+        ),
+      ).rejects.toBe(failure);
+    });
   });
 
   it('saves a verifiable password hash and a customer without raw password', async (): Promise<void> => {
