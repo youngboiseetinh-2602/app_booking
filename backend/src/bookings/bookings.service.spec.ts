@@ -7,11 +7,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  And,
   DataSource,
   EntityManager,
   In,
   LessThan,
   MoreThan,
+  MoreThanOrEqual,
   Repository,
 } from 'typeorm';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -21,6 +23,10 @@ import { BookingResponeDto } from './dto/bookingRespone.dto';
 import type { Booking } from './entities/booking.entity';
 import type { BookingsService } from './bookings.service';
 import { BookingRequestDto } from './dto/bookingRequest.dto';
+import { HotelBookingFilterDto } from './dto/hotelBookingFilter.dto';
+import { HotelBookingsResponeDto } from './dto/hotelBookingsRespone.dto';
+import { OverlapCheckDto } from './dto/overlapCheck.dto';
+import { RoomResponeDto } from '../rooms/dto/roomRespone.dto';
 import type { Room } from '../rooms/entities/room.entity';
 import type { RoomType } from '../room-types/entities/room-type.entity';
 import type { Hotel } from '../hotels/entities/hotel.entity';
@@ -48,7 +54,11 @@ describe('BookingsService.getMyBooking', (): void => {
   let RoomEntity: typeof import('../rooms/entities/room.entity').Room;
   let RoomTypeEntity: typeof import('../room-types/entities/room-type.entity').RoomType;
   let HotelEntity: typeof import('../hotels/entities/hotel.entity').Hotel;
+  let roomTypesRepository: Repository<RoomType>;
+  let hotelsRepository: Repository<Hotel>;
+  let roomsRepository: Repository<Room>;
   const find = jest.fn<Repository<Booking>['find']>();
+  const findAndCount = jest.fn<Repository<Booking>['findAndCount']>();
   const context: AuthenticationContext<AuthenticatedUser> =
     new AuthenticationContext<AuthenticatedUser>();
   const currentUser: AuthenticatedUser = {
@@ -57,6 +67,24 @@ describe('BookingsService.getMyBooking', (): void => {
     role: Role.CUSTOMER,
     hotelId: null,
   };
+
+  function setBookingDisplayNames(booking: Booking): void {
+    Reflect.set(booking, 'user', {
+      id: booking.userId,
+      fullName: 'Nguyễn Hữu Duy',
+      passwordHash: 'private-password-hash',
+    });
+    Reflect.set(booking, 'room', {
+      id: booking.roomId,
+      name: '101',
+      roomType: {
+        id: 'room-type-id',
+        name: 'Aurora Deluxe',
+        hotelId: 'hotel-id',
+        hotel: { id: 'hotel-id', name: 'Aurora Hotel' },
+      },
+    });
+  }
 
   beforeAll(async (): Promise<void> => {
     Service = (await import('./bookings.service.js')).BookingsService;
@@ -71,7 +99,338 @@ describe('BookingsService.getMyBooking', (): void => {
   beforeEach((): void => {
     find.mockReset();
     find.mockResolvedValue([]);
-    service = new Service({ find } as unknown as Repository<Booking>, context);
+    findAndCount.mockReset();
+    findAndCount.mockResolvedValue([[], 0]);
+    const manager: EntityManager = new EntityManager(
+      new DataSource({ type: 'postgres' }),
+    );
+    const repository: Repository<Booking> =
+      manager.getRepository(BookingEntity);
+    roomTypesRepository = manager.getRepository(RoomTypeEntity);
+    hotelsRepository = manager.getRepository(HotelEntity);
+    roomsRepository = manager.getRepository(RoomEntity);
+    jest.spyOn(repository, 'find').mockImplementation(find);
+    jest.spyOn(repository, 'findAndCount').mockImplementation(findAndCount);
+    service = new Service(
+      repository,
+      roomTypesRepository,
+      hotelsRepository,
+      roomsRepository,
+      context,
+    );
+  });
+
+  describe('getHotelBookings', (): void => {
+    const staff: AuthenticatedUser = {
+      id: 'staff-id',
+      username: 'staff',
+      role: Role.STAFF,
+      hotelId: 'hotel-id',
+    };
+    const filters: HotelBookingFilterDto = {
+      start: '2020-11-01T00:00:00Z',
+      end: '2020-12-01T00:00:00Z',
+      status: BookingStatus.PENDING,
+    };
+
+    function list(
+      dto: HotelBookingFilterDto = {},
+      user: AuthenticatedUser = staff,
+    ): Promise<HotelBookingsResponeDto> {
+      return context.run({ user: user }, (): Promise<HotelBookingsResponeDto> =>
+        service.getHotelBookings(dto),
+      );
+    }
+
+    it('returns a page of allowed booking fields and the total across all pages', async (): Promise<void> => {
+      const booking: Booking = new BookingEntity();
+      booking.id = 'booking-id';
+      booking.userId = currentUser.id;
+      booking.roomId = 'room-id';
+      booking.guestCount = 2;
+      booking.startTime = new Date('2099-12-01T03:00:00Z');
+      booking.endTime = new Date('2099-12-01T05:00:00Z');
+      booking.totalPrice = 200000;
+      booking.status = BookingStatus.PENDING;
+      booking.cancellationFee = 0;
+      booking.cancelledAt = null;
+      booking.createdAt = new Date('2026-11-26T03:00:00Z');
+      setBookingDisplayNames(booking);
+      findAndCount.mockResolvedValue([[booking], 23]);
+
+      const response: HotelBookingsResponeDto = await list();
+      expect(response).toBeInstanceOf(HotelBookingsResponeDto);
+      expect(response.total).toBe(23);
+      expect(response.bookings).toHaveLength(1);
+      expect(response.bookings[0]).toBeInstanceOf(BookingResponeDto);
+      expect(response.bookings[0]).toMatchObject({
+        id: booking.id,
+        userName: 'Nguyễn Hữu Duy',
+        roomName: '101',
+        roomTypeName: 'Aurora Deluxe',
+      });
+      expect(response.bookings[0]).not.toHaveProperty('user');
+      expect(response.bookings[0]).not.toHaveProperty('room');
+      expect(response.bookings[0]).not.toHaveProperty('passwordHash');
+      expect(findAndCount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { room: { roomType: { hotelId: staff.hotelId } } },
+          order: { createdAt: 'DESC', id: 'DESC' },
+          skip: 0,
+          take: 10,
+          relations: { user: true, room: { roomType: { hotel: true } } },
+        }),
+      );
+      expect(find).not.toHaveBeenCalled();
+    });
+
+    it('uses the same hotel, creation date and status filters for the list and total', async (): Promise<void> => {
+      findAndCount.mockResolvedValue([[], 23]);
+      const response: HotelBookingsResponeDto = await list({
+        ...filters,
+        page: '2',
+      });
+      expect(response).toEqual({ bookings: [], total: 23 });
+      expect(findAndCount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            room: { roomType: { hotelId: staff.hotelId } },
+            createdAt: And(
+              MoreThanOrEqual(new Date('2020-11-01T00:00:00Z')),
+              LessThan(new Date('2020-12-01T00:00:00Z')),
+            ),
+            status: BookingStatus.PENDING,
+          },
+          skip: 10,
+          take: 10,
+        }),
+      );
+    });
+
+    it.each(Object.values(BookingStatus))(
+      'supports status-only filtering for %s',
+      async (status: BookingStatus): Promise<void> => {
+        await expect(list({ status: status })).resolves.toEqual({
+          bookings: [],
+          total: 0,
+        });
+        expect(findAndCount).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: {
+              room: { roomType: { hotelId: staff.hotelId } },
+              status: status,
+            },
+          }),
+        );
+      },
+    );
+
+    it('supports a date range without a status filter', async (): Promise<void> => {
+      await list({ start: filters.start, end: filters.end });
+      expect(findAndCount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            room: { roomType: { hotelId: staff.hotelId } },
+            createdAt: And(
+              MoreThanOrEqual(new Date('2020-11-01T00:00:00Z')),
+              LessThan(new Date('2020-12-01T00:00:00Z')),
+            ),
+          },
+        }),
+      );
+    });
+
+    it('returns an empty list and zero when no bookings match', async (): Promise<void> => {
+      await expect(list()).resolves.toEqual({ bookings: [], total: 0 });
+    });
+
+    it('requires authentication before querying', async (): Promise<void> => {
+      await expect(service.getHotelBookings()).rejects.toThrow();
+      expect(findAndCount).not.toHaveBeenCalled();
+    });
+
+    it.each([Role.CUSTOMER, Role.MANAGER, Role.ADMIN])(
+      'denies role %s',
+      async (role: Role): Promise<void> => {
+        await expect(list({}, { ...staff, role: role })).rejects.toBeInstanceOf(
+          ForbiddenException,
+        );
+        expect(findAndCount).not.toHaveBeenCalled();
+      },
+    );
+
+    it('denies staff without a hotel assignment', async (): Promise<void> => {
+      await expect(
+        list({}, { ...staff, hotelId: null }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(findAndCount).not.toHaveBeenCalled();
+    });
+
+    it.each(['0', '-1', '1.5', 'abc', '9007199254740991'])(
+      'rejects invalid page %s before querying',
+      async (page: string): Promise<void> => {
+        await expect(list({ page: page })).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+        expect(findAndCount).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      { start: filters.start },
+      { end: filters.end },
+      { ...filters, start: 'invalid' },
+      { ...filters, end: 'invalid' },
+      { ...filters, end: filters.start },
+      { ...filters, start: filters.end, end: filters.start },
+    ])(
+      'rejects incomplete or invalid date ranges',
+      async (input: HotelBookingFilterDto): Promise<void> => {
+        await expect(list(input)).rejects.toBeInstanceOf(BadRequestException);
+        expect(findAndCount).not.toHaveBeenCalled();
+      },
+    );
+
+    it('propagates database failures', async (): Promise<void> => {
+      const error: Error = new Error('Database unavailable');
+      findAndCount.mockRejectedValue(error);
+      await expect(list()).rejects.toBe(error);
+    });
+  });
+
+  describe('overlapCheck', (): void => {
+    let repository: Repository<Booking>;
+    let roomType: RoomType;
+    let hotel: Hotel;
+    let room: Room;
+    let findRooms: jest.SpiedFunction<Repository<Room>['find']>;
+    let findRoomType: jest.SpiedFunction<Repository<RoomType>['findOne']>;
+    let bookingExists: jest.SpiedFunction<Repository<Booking>['exists']>;
+    const dto: OverlapCheckDto = {
+      startTime: '2099-12-01T03:00:00Z',
+      endTime: '2099-12-01T05:00:00Z',
+    };
+
+    beforeEach((): void => {
+      const manager: EntityManager = new EntityManager(
+        new DataSource({ type: 'postgres' }),
+      );
+      repository = manager.getRepository(BookingEntity);
+      roomType = new RoomTypeEntity();
+      roomType.id = 'room-type';
+      roomType.hotelId = 'hotel';
+      roomType.isActive = true;
+      hotel = new HotelEntity();
+      hotel.status = HotelStatus.ACTIVE;
+      room = new RoomEntity();
+      room.id = 'available-room';
+      room.roomTypeId = roomType.id;
+      room.name = '101';
+      room.status = RoomStatus.ACTIVE;
+      findRoomType = jest
+        .spyOn(roomTypesRepository, 'findOne')
+        .mockResolvedValue(roomType);
+      jest.spyOn(hotelsRepository, 'findOne').mockResolvedValue(hotel);
+      findRooms = jest.spyOn(roomsRepository, 'find').mockResolvedValue([room]);
+      bookingExists = jest.spyOn(repository, 'exists').mockResolvedValue(false);
+      service = new Service(
+        repository,
+        roomTypesRepository,
+        hotelsRepository,
+        roomsRepository,
+        context,
+      );
+    });
+
+    it('returns only available room DTOs without authentication or booking details', async (): Promise<void> => {
+      const occupiedRoom: Room = new RoomEntity();
+      occupiedRoom.id = 'occupied-room';
+      occupiedRoom.roomTypeId = roomType.id;
+      occupiedRoom.name = '102';
+      occupiedRoom.status = RoomStatus.ACTIVE;
+      findRooms.mockResolvedValue([occupiedRoom, room]);
+      bookingExists.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+      const responses: RoomResponeDto[] = await service.overlapCheck(
+        roomType.id,
+        dto,
+      );
+      expect(responses).toHaveLength(1);
+      expect(responses[0]).toBeInstanceOf(RoomResponeDto);
+      expect(responses[0]).toEqual({
+        id: room.id,
+        roomTypeId: roomType.id,
+        name: room.name,
+        status: RoomStatus.ACTIVE,
+      });
+      expect(findRooms).toHaveBeenCalledWith({
+        where: { roomTypeId: roomType.id, status: RoomStatus.ACTIVE },
+        order: { name: 'ASC', id: 'ASC' },
+      });
+      expect(bookingExists).toHaveBeenCalledWith({
+        where: {
+          roomId: room.id,
+          status: In([BookingStatus.PENDING, BookingStatus.ACCEPT]),
+          startTime: LessThan(new Date(dto.endTime)),
+          endTime: MoreThan(new Date(dto.startTime)),
+        },
+      });
+    });
+
+    it('returns an empty list when every room is occupied', async (): Promise<void> => {
+      bookingExists.mockResolvedValue(true);
+      await expect(service.overlapCheck(roomType.id, dto)).resolves.toEqual([]);
+    });
+
+    it('returns an empty list when there are no active rooms', async (): Promise<void> => {
+      findRooms.mockResolvedValue([]);
+      await expect(service.overlapCheck(roomType.id, dto)).resolves.toEqual([]);
+      expect(bookingExists).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { startTime: 'invalid', endTime: dto.endTime },
+      { startTime: dto.startTime, endTime: 'invalid' },
+      { startTime: dto.startTime, endTime: dto.startTime },
+      { startTime: dto.endTime, endTime: dto.startTime },
+      { startTime: '2000-01-01T00:00:00Z', endTime: dto.endTime },
+    ])(
+      'rejects invalid time ranges before querying',
+      async (input: OverlapCheckDto): Promise<void> => {
+        await expect(
+          service.overlapCheck(roomType.id, input),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(findRoomType).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns 404 for an unknown room type', async (): Promise<void> => {
+      findRoomType.mockResolvedValue(null);
+      await expect(service.overlapCheck('missing', dto)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it.each(['roomType', 'hotel'])(
+      'rejects inactive %s before listing rooms',
+      async (target: string): Promise<void> => {
+        if (target === 'roomType') {
+          roomType.isActive = false;
+        } else {
+          hotel.status = HotelStatus.INACTIVE;
+        }
+        await expect(
+          service.overlapCheck(roomType.id, dto),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(findRooms).not.toHaveBeenCalled();
+      },
+    );
+
+    it('propagates overlap query failures', async (): Promise<void> => {
+      const error: Error = new Error('Database unavailable');
+      bookingExists.mockRejectedValue(error);
+      await expect(service.overlapCheck(roomType.id, dto)).rejects.toBe(error);
+    });
   });
 
   describe('createBooking', (): void => {
@@ -127,7 +486,13 @@ describe('BookingsService.getMyBooking', (): void => {
           }
           return callback(manager);
         });
-      service = new Service(repository, context);
+      service = new Service(
+        repository,
+        roomTypesRepository,
+        hotelsRepository,
+        roomsRepository,
+        context,
+      );
     });
 
     function create(input: BookingRequestDto = dto): Promise<string> {
@@ -268,6 +633,7 @@ describe('BookingsService.getMyBooking', (): void => {
         booking.cancellationFee = 0;
         booking.cancelledAt = null;
         booking.createdAt = new Date();
+        setBookingDisplayNames(booking);
         findBooking = jest
           .spyOn(repository, 'findOne')
           .mockResolvedValue(booking);
@@ -282,8 +648,6 @@ describe('BookingsService.getMyBooking', (): void => {
       }
 
       it('cancels an owned pending booking for free and returns only DTO fields', async (): Promise<void> => {
-        Reflect.set(booking, 'user', { passwordHash: 'private-password-hash' });
-        Reflect.set(booking, 'room', { id: booking.roomId });
         const response: BookingResponeDto = await cancel();
 
         expect(transaction).toHaveBeenCalledWith(
@@ -299,6 +663,9 @@ describe('BookingsService.getMyBooking', (): void => {
         expect(response).toMatchObject({
           id: booking.id,
           userId: currentUser.id,
+          userName: 'Nguyễn Hữu Duy',
+          roomName: '101',
+          roomTypeName: 'Aurora Deluxe',
           status: BookingStatus.CANCEL,
           totalPrice: 200000,
           cancellationFee: 0,
@@ -374,6 +741,13 @@ describe('BookingsService.getMyBooking', (): void => {
         saveBooking.mockRejectedValue(error);
         await expect(cancel()).rejects.toBe(error);
       });
+
+      it('propagates response query failures through the cancellation transaction', async (): Promise<void> => {
+        const error: Error = new Error('Response query unavailable');
+        findBooking.mockResolvedValueOnce(booking).mockRejectedValueOnce(error);
+        await expect(cancel()).rejects.toBe(error);
+        expect(saveBooking).toHaveBeenCalledTimes(1);
+      });
     });
 
     describe('updateBookingStatus', (): void => {
@@ -395,6 +769,7 @@ describe('BookingsService.getMyBooking', (): void => {
         booking.totalPrice = 200000;
         booking.cancellationFee = 0;
         booking.cancelledAt = null;
+        setBookingDisplayNames(booking);
         findBooking = jest
           .spyOn(repository, 'findOne')
           .mockResolvedValue(booking);
@@ -405,6 +780,33 @@ describe('BookingsService.getMyBooking', (): void => {
           service.updateBookingStatus(booking.id, status),
         );
       }
+
+      it('charges the accepted cancellation fee when staff accepts before the owner cancels', async (): Promise<void> => {
+        saveBooking.mockResolvedValue(booking);
+        await update(BookingStatus.ACCEPT);
+        const response: BookingResponeDto = await context.run(
+          { user: currentUser },
+          (): Promise<BookingResponeDto> => service.cancelMyBooking(booking.id),
+        );
+        expect(response.status).toBe(BookingStatus.CANCEL);
+        expect(response.cancellationFee).toBe(60000);
+        expect(response.totalPrice).toBe(200000);
+        expect(saveBooking).toHaveBeenCalledTimes(2);
+      });
+
+      it('rejects staff acceptance after the owner has already cancelled for free', async (): Promise<void> => {
+        saveBooking.mockResolvedValue(booking);
+        await context.run(
+          { user: currentUser },
+          (): Promise<BookingResponeDto> => service.cancelMyBooking(booking.id),
+        );
+        await expect(update(BookingStatus.ACCEPT)).rejects.toBeInstanceOf(
+          ConflictException,
+        );
+        expect(booking.status).toBe(BookingStatus.CANCEL);
+        expect(booking.cancellationFee).toBe(0);
+        expect(saveBooking).toHaveBeenCalledTimes(1);
+      });
 
       it('accepts pending booking without changing its price or owner', async (): Promise<void> => {
         await expect(update(BookingStatus.ACCEPT)).resolves.toBe(
@@ -519,11 +921,44 @@ describe('BookingsService.getMyBooking', (): void => {
         service.getMyBooking(),
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
-    expect(find).toHaveBeenCalledWith({
-      where: { userId: currentUser.id },
-      order: { createdAt: 'DESC', id: 'DESC' },
-    });
+    expect(find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: currentUser.id },
+        relations: { user: true, room: { roomType: { hotel: true } } },
+        order: { createdAt: 'DESC', id: 'DESC' },
+        skip: 0,
+        take: 10,
+      }),
+    );
   });
+
+  it('requests the second page of the current user bookings and returns 404 for an empty page', async (): Promise<void> => {
+    await expect(
+      context.run({ user: currentUser }, (): Promise<BookingResponeDto[]> =>
+        service.getMyBooking(2),
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: currentUser.id },
+        order: { createdAt: 'DESC', id: 'DESC' },
+        skip: 10,
+        take: 10,
+      }),
+    );
+  });
+
+  it.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER])(
+    'rejects invalid current user booking page %s before querying',
+    async (page: number): Promise<void> => {
+      await expect(
+        context.run({ user: currentUser }, (): Promise<BookingResponeDto[]> =>
+          service.getMyBooking(page),
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(find).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns DTOs in repository order without user or room relations', async (): Promise<void> => {
     const booking: Booking = new BookingEntity();
@@ -539,8 +974,7 @@ describe('BookingsService.getMyBooking', (): void => {
     booking.createdAt = new Date('2026-11-25T01:00:00.000Z');
     booking.cancelledAt = new Date('2026-11-25T02:00:00.000Z');
     // Relation có dữ liệu nhạy cảm cũng không được mapper sao chép sang DTO.
-    Reflect.set(booking, 'user', { passwordHash: 'private-password-hash' });
-    Reflect.set(booking, 'room', { id: booking.roomId });
+    setBookingDisplayNames(booking);
     find.mockResolvedValue([booking]);
 
     const responses: BookingResponeDto[] = await context.run(
@@ -552,8 +986,13 @@ describe('BookingsService.getMyBooking', (): void => {
     expect(responses[0]).toMatchObject({
       id: booking.id,
       userId: booking.userId,
+      userName: 'Nguyễn Hữu Duy',
       roomId: booking.roomId,
+      roomName: '101',
+      roomTypeName: 'Aurora Deluxe',
       guestCount: booking.guestCount,
+      hotelId: 'hotel-id',
+      hotelName: 'Aurora Hotel',
       startTime: booking.startTime,
       endTime: booking.endTime,
       totalPrice: booking.totalPrice,
@@ -564,6 +1003,22 @@ describe('BookingsService.getMyBooking', (): void => {
     });
     expect(responses[0]).not.toHaveProperty('user');
     expect(responses[0]).not.toHaveProperty('room');
+    expect(responses[0]).not.toHaveProperty('passwordHash');
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(find.mock.calls[0][0]).toHaveProperty('select.user', {
+      id: true,
+      fullName: true,
+    });
+    expect(find.mock.calls[0][0]).toHaveProperty('select.room', {
+      id: true,
+      name: true,
+      roomType: {
+        id: true,
+        name: true,
+        hotelId: true,
+        hotel: { id: true, name: true },
+      },
+    });
   });
 
   it('propagates database failures instead of treating them as an empty list', async (): Promise<void> => {

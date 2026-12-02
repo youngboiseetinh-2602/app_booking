@@ -7,7 +7,17 @@ export class BookingResponeDto {
   @Expose()
   userId!: string;
   @Expose()
+  userName!: string;
+  @Expose()
   roomId!: string;
+  @Expose()
+  roomName!: string;
+  @Expose()
+  roomTypeName!: string;
+  @Expose()
+  hotelId!: string;
+  @Expose()
+  hotelName!: string;
   @Expose()
   guestCount!: number;
   @Expose()

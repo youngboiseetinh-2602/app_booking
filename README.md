@@ -17,7 +17,8 @@
 | Đăng ký, đăng nhập, lấy hồ sơ và cập nhật hồ sơ cá nhân | Người dùng xác nhận đã test bằng Postman |
 | Tạo booking, xem booking cá nhân, staff duyệt/từ chối, chủ booking hủy | Đã triển khai; chưa xác nhận test bằng Postman |
 | Các API nghiệp vụ còn lại | Xem danh sách bên dưới |
-| Swagger, frontend React + TypeScript, Docker Compose               | Chưa triển khai                                           |
+| Frontend React + TypeScript + Vite | Đã có đăng ký, đăng nhập và trang chính; xem [hướng dẫn frontend](frontend/README.md) |
+| Swagger, Docker Compose | Chưa triển khai |
 | Độ phủ test service ≥ 60%                                          | Mục tiêu của bài tập; chưa xác nhận bằng báo cáo coverage |
 
 Các endpoint booking bên dưới yêu cầu đăng nhập; tạo booking và cập nhật trạng thái áp dụng policy nghiệp vụ. Quyền trong danh sách API **dự kiến** cần được hoàn thiện khi triển khai từng chức năng.
@@ -43,8 +44,33 @@ backend/
       migrations/
       seeds/
   test/
-frontend/                 # Chưa có mã nguồn ứng dụng
+frontend/                 # React + TypeScript + Vite; đăng ký, đăng nhập, trang chính
 ```
+
+## Chạy cả dự án bằng một lệnh
+
+Tại thư mục gốc `assigment`, cài thư viện lần đầu:
+
+```powershell
+npm.cmd ci
+npm.cmd run install:all
+```
+
+Sau khi đã cấu hình `backend/.env`, PostgreSQL và schema theo phần hướng dẫn backend bên dưới, chạy:
+
+```powershell
+npm.cmd run dev
+```
+
+Lệnh này chạy đồng thời backend NestJS và frontend Vite trong cùng terminal, với log có nhãn `backend`/`frontend`. Nhấn `Ctrl+C` để dừng cả hai; nếu một tiến trình kết thúc, tiến trình còn lại cũng được dừng.
+
+Trên Windows, nếu terminal hỏi `Terminate batch job (Y/N)?`, nhập `Y` để kết thúc lệnh.
+
+- Frontend: `http://127.0.0.1:5173`.
+- Backend: `http://127.0.0.1:3000` theo cấu hình mặc định. Nếu đổi cổng backend, cập nhật `BACKEND_URL` trong `frontend/.env.local` tương ứng.
+- Chạy riêng khi cần: `npm.cmd run dev:backend` hoặc `npm.cmd run dev:frontend`.
+
+Lệnh chạy chung không tự tạo database, chạy migration hoặc seed.
 
 ## Chạy backend ở local
 

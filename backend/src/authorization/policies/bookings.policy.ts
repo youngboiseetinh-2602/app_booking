@@ -4,6 +4,13 @@ import { Role } from '../../common/enums/role.enum';
 
 @Policy()
 export class BookingsPolicy {
+  getHotelBookings(user: AuthenticatedUser | null): boolean {
+    if (user === null) {
+      return false;
+    }
+    return user.role === Role.STAFF && user.hotelId !== null;
+  }
+
   updateStatus(user: AuthenticatedUser | null): boolean {
     if (user === null) {
       return false;
