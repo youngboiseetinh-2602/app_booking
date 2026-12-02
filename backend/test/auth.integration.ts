@@ -26,7 +26,10 @@ import request from 'supertest';
 import {
   DataSource,
   EntityManager,
+  FindOperator,
   QueryFailedError,
+  type Repository,
+  type FindManyOptions,
   type UpdateResult,
 } from 'typeorm';
 import { AuthorizationGuard, Can, Policy } from '@nestjs/authorization';
@@ -44,10 +47,21 @@ import { ReviewsModule } from '../src/reviews/reviews.module';
 import { Review } from '../src/reviews/entities/review.entity';
 import { Hotel } from '../src/hotels/entities/hotel.entity';
 import { HotelsModule } from '../src/hotels/hotels.module';
+import { RoomTypesModule } from '../src/room-types/room-types.module';
+import { RoomsModule } from '../src/rooms/rooms.module';
 import { Room } from '../src/rooms/entities/room.entity';
 import { RoomType } from '../src/room-types/entities/room-type.entity';
 import { RoomStatus } from '../src/common/enums/room-status.enum';
 import { HotelStatus } from '../src/common/enums/hotel-status.enum';
+import { UpdateHotelDto } from '../src/hotels/dto/updateHotel.dto';
+import { UpdateRoomDto } from '../src/rooms/dto/updateRoom.dto';
+import { UpdateRoomTypeDto } from '../src/room-types/dto/updateRoomType.dto';
+
+interface HotelSearchCondition {
+  name?: FindOperator<string>;
+  city?: FindOperator<string>;
+  address?: FindOperator<string>;
+}
 
 @Policy()
 class AuthorizationTestPolicy {
@@ -98,6 +112,9 @@ void describe('Library authentication with optional role authorization (no datab
   let lookups: number;
   let bookings: Booking[];
   let reviews: Review[];
+  let hotels: Hotel[];
+  let roomTypes: RoomType[];
+  let roomRecords: Room[];
   let savedUsers: User[];
   const bookingManager: EntityManager = new EntityManager(
     new DataSource({ type: 'postgres' }),
@@ -138,6 +155,24 @@ void describe('Library authentication with optional role authorization (no datab
     booking.cancellationFee = 0;
     booking.createdAt = new Date(createdAt);
     booking.cancelledAt = null;
+    Reflect.set(booking, 'user', {
+      id: ownerId,
+      fullName: 'Test Customer',
+      passwordHash: 'private-password-hash',
+    });
+    Reflect.set(booking, 'room', {
+      id: booking.roomId,
+      name: '101',
+      roomType: {
+        id: '19b2d2b7-fb63-4b05-a290-25af17a76529',
+        hotelId: '19b2d2b7-fb63-4b05-a290-25af17a76529',
+        name: 'Aurora Deluxe',
+        hotel: {
+          id: '19b2d2b7-fb63-4b05-a290-25af17a76529',
+          name: 'Aurora Hotel',
+        },
+      },
+    });
     return booking;
   }
 
@@ -175,6 +210,8 @@ void describe('Library authentication with optional role authorization (no datab
         BookingsModule,
         ReviewsModule,
         HotelsModule,
+        RoomTypesModule,
+        RoomsModule,
       ],
       providers: [
         AuthorizationTestPolicy,
@@ -191,12 +228,57 @@ void describe('Library authentication with optional role authorization (no datab
       })
       .overrideProvider(getRepositoryToken(Review))
       .useValue({
-        find: (options: { where: { userId: string } }): Promise<Review[]> => {
+        findOneBy: (where: { id: string }): Promise<Review | null> => {
+          for (const review of reviews) {
+            if (review.id === where.id) {
+              return Promise.resolve(review);
+            }
+          }
+          return Promise.resolve(null);
+        },
+        update: (
+          where: { id: string; userId: string },
+          changes: { comment: string; starRate: number },
+        ): Promise<UpdateResult> => {
+          for (const review of reviews) {
+            if (review.id === where.id && review.userId === where.userId) {
+              review.comment = changes.comment;
+              review.starRate = changes.starRate;
+              return Promise.resolve({
+                affected: 1,
+                raw: [],
+                generatedMaps: [],
+              });
+            }
+          }
+          return Promise.resolve({ affected: 0, raw: [], generatedMaps: [] });
+        },
+        save: (review: Review): Promise<Review> => {
+          review.id = 'ec0da97c-81b9-489b-a021-a836e2d450f3';
+          reviews.push(review);
+          return Promise.resolve(review);
+        },
+        find: (options: {
+          where: { userId?: string; hotelId?: string };
+          skip?: number;
+          take?: number;
+        }): Promise<Review[]> => {
           const result: Review[] = [];
           for (const review of reviews) {
-            if (review.userId === options.where.userId) {
+            if (
+              review.userId === options.where.userId ||
+              review.hotelId === options.where.hotelId
+            ) {
               result.push(review);
             }
+          }
+          if (options.skip !== undefined && options.take !== undefined) {
+            result.sort((first: Review, second: Review): number =>
+              second.id.localeCompare(first.id),
+            );
+            return Promise.resolve(
+              result.slice(options.skip, options.skip + options.take),
+            );
           }
           return Promise.resolve(result);
         },
@@ -206,24 +288,361 @@ void describe('Library authentication with optional role authorization (no datab
         manager: {
           transaction: async (
             isolation: string,
-            callback: (manager: EntityManager) => Promise<void>,
-          ): Promise<void> => {
+            callback: (manager: EntityManager) => Promise<unknown>,
+          ): Promise<unknown> => {
             assert.equal(isolation, 'READ COMMITTED');
-            await callback(bookingManager);
+            return callback(bookingManager);
           },
         },
-        find: (options: { where: { userId: string } }): Promise<Booking[]> => {
+        exists: (options?: FindManyOptions<Booking>): Promise<boolean> =>
+          bookingManager.getRepository(Booking).exists(options),
+        findAndCount: (options: {
+          where: {
+            room: { roomType: { hotelId: string } };
+            createdAt?: FindOperator<Date>;
+            status?: BookingStatus;
+          };
+          skip: number;
+          take: number;
+        }): Promise<[Booking[], number]> => {
+          let start: Date | undefined;
+          let end: Date | undefined;
+          if (options.where.createdAt !== undefined) {
+            assert.equal(options.where.createdAt.type, 'and');
+            const bounds: unknown = options.where.createdAt.value;
+            assert.ok(Array.isArray(bounds));
+            const lowerBound: unknown = bounds[0];
+            const upperBound: unknown = bounds[1];
+            assert.ok(lowerBound instanceof FindOperator);
+            assert.ok(upperBound instanceof FindOperator);
+            assert.equal(lowerBound.type, 'moreThanOrEqual');
+            assert.equal(upperBound.type, 'lessThan');
+            const lowerValue: unknown = lowerBound.value;
+            const upperValue: unknown = upperBound.value;
+            assert.ok(lowerValue instanceof Date);
+            assert.ok(upperValue instanceof Date);
+            start = lowerValue;
+            end = upperValue;
+          }
+          const matches: Booking[] = [];
+          for (const booking of bookings) {
+            if (
+              booking.room.roomType.hotelId !==
+              options.where.room.roomType.hotelId
+            ) {
+              continue;
+            }
+            if (
+              options.where.status !== undefined &&
+              booking.status !== options.where.status
+            ) {
+              continue;
+            }
+            if (
+              start !== undefined &&
+              booking.createdAt.getTime() < start.getTime()
+            ) {
+              continue;
+            }
+            if (
+              end !== undefined &&
+              booking.createdAt.getTime() >= end.getTime()
+            ) {
+              continue;
+            }
+            matches.push(booking);
+          }
+          matches.sort((first: Booking, second: Booking): number => {
+            const timeOrder: number =
+              second.createdAt.getTime() - first.createdAt.getTime();
+            if (timeOrder !== 0) {
+              return timeOrder;
+            }
+            return second.id.localeCompare(first.id);
+          });
+          const total: number = matches.length;
+          const page: Booking[] = matches.slice(
+            options.skip,
+            options.skip + options.take,
+          );
+          const result: [Booking[], number] = [page, total];
+          return Promise.resolve(result);
+        },
+        find: (options: {
+          where: { userId?: string; room?: { roomType: { hotelId: string } } };
+          skip?: number;
+          take?: number;
+        }): Promise<Booking[]> => {
           const result: Booking[] = [];
           for (const booking of bookings) {
-            if (booking.userId === options.where.userId) {
+            if (
+              options.where.userId !== undefined &&
+              booking.userId === options.where.userId
+            ) {
+              result.push(booking);
+            } else if (
+              options.where.room !== undefined &&
+              booking.room.roomType.hotelId ===
+                options.where.room.roomType.hotelId
+            ) {
               result.push(booking);
             }
+          }
+          if (options.skip !== undefined && options.take !== undefined) {
+            result.sort((first: Booking, second: Booking): number => {
+              const timeOrder: number =
+                second.createdAt.getTime() - first.createdAt.getTime();
+              if (timeOrder !== 0) {
+                return timeOrder;
+              }
+              return second.id.localeCompare(first.id);
+            });
+            return Promise.resolve(
+              result.slice(options.skip, options.skip + options.take),
+            );
+          }
+          return Promise.resolve(result);
+        },
+      })
+      .overrideProvider(getRepositoryToken(Room))
+      .useValue({
+        manager: {
+          transaction: async (
+            isolation: string,
+            callback: (manager: EntityManager) => Promise<unknown>,
+          ): Promise<unknown> => {
+            assert.equal(isolation, 'READ COMMITTED');
+            return callback(bookingManager);
+          },
+        },
+        find: (options: {
+          skip?: number;
+          take?: number;
+          where?: { roomTypeId: string; status?: RoomStatus };
+        }): Promise<Room[]> => {
+          const sortedRooms: Room[] = [];
+          for (const room of roomRecords) {
+            if (
+              options.where === undefined ||
+              (room.roomTypeId === options.where.roomTypeId &&
+                (options.where.status === undefined ||
+                  room.status === options.where.status))
+            ) {
+              sortedRooms.push(room);
+            }
+          }
+          sortedRooms.sort((first: Room, second: Room): number => {
+            const nameOrder: number = first.name.localeCompare(second.name);
+            if (nameOrder !== 0) {
+              return nameOrder;
+            }
+            return first.id.localeCompare(second.id);
+          });
+          if (options.skip !== undefined && options.take !== undefined) {
+            return Promise.resolve(
+              sortedRooms.slice(options.skip, options.skip + options.take),
+            );
+          }
+          return Promise.resolve(sortedRooms);
+        },
+      })
+      .overrideProvider(getRepositoryToken(RoomType))
+      .useValue({
+        update: (
+          where: { id: string; hotelId: string },
+          changes: UpdateRoomTypeDto,
+        ): Promise<UpdateResult> => {
+          for (const roomType of roomTypes) {
+            if (
+              roomType.id === where.id &&
+              roomType.hotelId === where.hotelId
+            ) {
+              if (changes.name !== undefined) {
+                roomType.name = changes.name;
+              }
+              if (changes.description !== undefined) {
+                roomType.description = changes.description;
+              }
+              if (changes.capacity !== undefined) {
+                roomType.capacity = changes.capacity;
+              }
+              if (changes.pricePerHour !== undefined) {
+                roomType.pricePerHour = changes.pricePerHour;
+              }
+              if (changes.isActive !== undefined) {
+                roomType.isActive = changes.isActive;
+              }
+              return Promise.resolve({
+                affected: 1,
+                raw: [],
+                generatedMaps: [],
+              });
+            }
+          }
+          return Promise.resolve({ affected: 0, raw: [], generatedMaps: [] });
+        },
+        save: (roomType: RoomType): Promise<RoomType> => {
+          roomType.id = '507af7ad-591e-4e31-9cc4-35a78796eb43';
+          roomTypes.push(roomType);
+          return Promise.resolve(roomType);
+        },
+        findOne: (options: {
+          where: { id: string };
+        }): Promise<RoomType | null> => {
+          for (const roomType of roomTypes) {
+            if (roomType.id === options.where.id) {
+              return Promise.resolve(roomType);
+            }
+          }
+          return Promise.resolve(null);
+        },
+        find: (options: {
+          where?: { hotelId: string };
+          skip?: number;
+          take?: number;
+        }): Promise<RoomType[]> => {
+          const result: RoomType[] = [];
+          for (const roomType of roomTypes) {
+            if (
+              options.where === undefined ||
+              roomType.hotelId === options.where.hotelId
+            ) {
+              result.push(roomType);
+            }
+          }
+          result.sort((first: RoomType, second: RoomType): number => {
+            const nameOrder: number = first.name.localeCompare(second.name);
+            if (nameOrder !== 0) {
+              return nameOrder;
+            }
+            return first.id.localeCompare(second.id);
+          });
+          if (options.skip !== undefined && options.take !== undefined) {
+            return Promise.resolve(
+              result.slice(options.skip, options.skip + options.take),
+            );
           }
           return Promise.resolve(result);
         },
       })
       .overrideProvider(getRepositoryToken(Hotel))
       .useValue({
+        save: (hotel: Hotel): Promise<Hotel> => {
+          hotel.id = 'fcdefdd2-ae2b-4acf-b392-3789959b72ef';
+          hotels.push(hotel);
+          return Promise.resolve(hotel);
+        },
+        findOne: (options: {
+          where: { id: string };
+        }): Promise<Hotel | null> => {
+          for (const hotel of hotels) {
+            if (hotel.id === options.where.id) {
+              return Promise.resolve(hotel);
+            }
+          }
+          return Promise.resolve(null);
+        },
+        update: (
+          where: { id: string },
+          changes: UpdateHotelDto,
+        ): Promise<UpdateResult> => {
+          for (const hotel of hotels) {
+            if (hotel.id === where.id) {
+              if (changes.name !== undefined) {
+                hotel.name = changes.name;
+              }
+              if (changes.description !== undefined) {
+                hotel.description = changes.description;
+              }
+              if (changes.address !== undefined) {
+                hotel.address = changes.address;
+              }
+              if (changes.city !== undefined) {
+                hotel.city = changes.city;
+              }
+              if (changes.phone !== undefined) {
+                hotel.phone = changes.phone;
+              }
+              if (changes.status !== undefined) {
+                hotel.status = changes.status;
+              }
+              if (changes.freeCancellationHours !== undefined) {
+                hotel.freeCancellationHours = changes.freeCancellationHours;
+              }
+              if (changes.cancellationFeePercent !== undefined) {
+                hotel.cancellationFeePercent = changes.cancellationFeePercent;
+              }
+              return Promise.resolve({
+                affected: 1,
+                raw: [],
+                generatedMaps: [],
+              });
+            }
+          }
+          return Promise.resolve({ affected: 0, raw: [], generatedMaps: [] });
+        },
+        find: (options: {
+          skip: number;
+          take: number;
+          where?: HotelSearchCondition | HotelSearchCondition[];
+        }): Promise<Hotel[]> => {
+          const sortedHotels: Hotel[] = [];
+          let conditions: HotelSearchCondition[] = [];
+          if (options.where !== undefined) {
+            if (Array.isArray(options.where)) {
+              conditions = options.where;
+            } else {
+              conditions.push(options.where);
+            }
+          }
+          for (const hotel of hotels) {
+            if (conditions.length === 0) {
+              sortedHotels.push(hotel);
+              continue;
+            }
+            for (const condition of conditions) {
+              let matches: boolean = false;
+              if (condition.name !== undefined) {
+                const keyword: string = condition.name.value
+                  .slice(1, -1)
+                  .toLowerCase();
+                if (hotel.name.toLowerCase().includes(keyword)) {
+                  matches = true;
+                }
+              }
+              if (condition.city !== undefined) {
+                const keyword: string = condition.city.value
+                  .slice(1, -1)
+                  .toLowerCase();
+                if (hotel.city.toLowerCase().includes(keyword)) {
+                  matches = true;
+                }
+              }
+              if (condition.address !== undefined) {
+                const keyword: string = condition.address.value
+                  .slice(1, -1)
+                  .toLowerCase();
+                if (hotel.address.toLowerCase().includes(keyword)) {
+                  matches = true;
+                }
+              }
+              if (matches) {
+                sortedHotels.push(hotel);
+                break;
+              }
+            }
+          }
+          sortedHotels.sort((first: Hotel, second: Hotel): number => {
+            const nameOrder: number = first.name.localeCompare(second.name);
+            if (nameOrder !== 0) {
+              return nameOrder;
+            }
+            return first.id.localeCompare(second.id);
+          });
+          return Promise.resolve(
+            sortedHotels.slice(options.skip, options.skip + options.take),
+          );
+        },
         existsBy: (where: { id: string }): Promise<boolean> =>
           Promise.resolve(where.id === '19b2d2b7-fb63-4b05-a290-25af17a76529'),
       })
@@ -279,6 +698,9 @@ void describe('Library authentication with optional role authorization (no datab
 
   beforeEach((): void => {
     mock.restoreAll();
+    roomTypes = [];
+    roomRecords = [];
+    hotels = [];
     currentUser = Object.assign(new User(), fixture);
     lookups = 0;
     savedUsers = [];
@@ -286,20 +708,112 @@ void describe('Library authentication with optional role authorization (no datab
     const room: Room = new Room();
     room.id = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
     room.roomTypeId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    room.name = '101';
     room.status = RoomStatus.ACTIVE;
     const roomType: RoomType = new RoomType();
+    roomType.id = room.roomTypeId;
     roomType.isActive = true;
     roomType.hotelId = room.roomTypeId;
     roomType.capacity = 2;
     roomType.pricePerHour = 100000;
     const hotel: Hotel = new Hotel();
+    hotel.id = roomType.hotelId;
     hotel.status = HotelStatus.ACTIVE;
-    bookingManager.getRepository(Room).findOne = (): Promise<Room> =>
-      Promise.resolve(room);
-    bookingManager.getRepository(RoomType).findOne = (): Promise<RoomType> =>
-      Promise.resolve(roomType);
+    hotels = [hotel];
+    bookingManager.getRepository(Room).findOne = (
+      options,
+    ): Promise<Room | null> => {
+      const where = options.where;
+      if (where === undefined || Array.isArray(where) || where.id !== room.id) {
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(room);
+    };
+    mock.method(
+      bookingManager.getRepository(Room),
+      'update',
+      (
+        where: { id: string },
+        changes: UpdateRoomDto,
+      ): Promise<UpdateResult> => {
+        if (where.id !== room.id) {
+          return Promise.resolve({ affected: 0, raw: [], generatedMaps: [] });
+        }
+        if (changes.name !== undefined) {
+          room.name = changes.name;
+        }
+        if (changes.status !== undefined) {
+          room.status = changes.status;
+        }
+        return Promise.resolve({ affected: 1, raw: [], generatedMaps: [] });
+      },
+    );
+    bookingManager.getRepository(RoomType).findOne = (
+      options,
+    ): Promise<RoomType | null> => {
+      const where = options.where;
+      if (
+        where === undefined ||
+        Array.isArray(where) ||
+        where.id !== roomType.id
+      ) {
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(roomType);
+    };
     bookingManager.getRepository(Hotel).findOne = (): Promise<Hotel> =>
       Promise.resolve(hotel);
+    const roomsRepository: Repository<Room> =
+      bookingManager.getRepository(Room);
+    mock.method(
+      roomsRepository,
+      'exists',
+      (options: {
+        where: {
+          id?: FindOperator<string>;
+          name: string | FindOperator<string[]>;
+          roomType: { hotelId: string };
+        };
+      }): Promise<boolean> => {
+        for (const existingRoom of roomRecords) {
+          if (
+            options.where.id !== undefined &&
+            existingRoom.id === options.where.id.value
+          ) {
+            continue;
+          }
+          let belongsToHotel: boolean =
+            existingRoom.roomTypeId === roomType.id &&
+            roomType.hotelId === options.where.roomType.hotelId;
+          for (const existingType of roomTypes) {
+            if (
+              existingType.id === existingRoom.roomTypeId &&
+              existingType.hotelId === options.where.roomType.hotelId
+            ) {
+              belongsToHotel = true;
+            }
+          }
+          let matchesName: boolean;
+          if (typeof options.where.name === 'string') {
+            matchesName = existingRoom.name === options.where.name;
+          } else {
+            matchesName = options.where.name.value.includes(existingRoom.name);
+          }
+          if (belongsToHotel && matchesName) {
+            return Promise.resolve(true);
+          }
+        }
+        return Promise.resolve(false);
+      },
+    );
+    mock.method(roomsRepository, 'save', (rooms: Room[]): Promise<Room[]> => {
+      for (const newRoom of rooms) {
+        const sequence: number = roomRecords.length + 1;
+        newRoom.id = `00000000-0000-4000-8000-${String(sequence).padStart(12, '0')}`;
+        roomRecords.push(newRoom);
+      }
+      return Promise.resolve(rooms);
+    });
     const bookingRepository = bookingManager.getRepository(Booking);
     bookingRepository.findOne = (options): Promise<Booking | null> => {
       const where = options.where;
@@ -359,6 +873,24 @@ void describe('Library authentication with optional role authorization (no datab
     if (app) await app.close();
   });
 
+  const roomCreationUrl: string =
+    '/room-types/19b2d2b7-fb63-4b05-a290-25af17a76529/rooms';
+
+  const roomTypeInput = {
+    name: 'Deluxe',
+    capacity: 2,
+    pricePerHour: 150000,
+  };
+
+  const hotelInput = {
+    name: 'New Hotel',
+    address: '101 phố mẫu',
+    city: 'Hà Nội',
+    phone: '0901234567',
+    freeCancellationHours: 6,
+    cancellationFeePercent: 30,
+  };
+
   const staffInput = {
     username: 'newstaff',
     password: 'Staff-password-123!',
@@ -373,6 +905,98 @@ void describe('Library authentication with optional role authorization (no datab
     startTime: '2099-12-01T03:00:00Z',
     endTime: '2099-12-01T04:30:00Z',
   };
+
+  void describe('Booking availability', (): void => {
+    const roomTypeId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const url: string = `/bookings/room-types/${roomTypeId}/availability`;
+    const times = {
+      startTime: '2099-12-01T03:00:00Z',
+      endTime: '2099-12-01T05:00:00Z',
+    };
+
+    beforeEach((): void => {
+      const room: Room = new Room();
+      room.id = bookingInput.roomId;
+      room.roomTypeId = roomTypeId;
+      room.name = '101';
+      room.status = RoomStatus.ACTIVE;
+      roomRecords.push(room);
+      const roomType: RoomType = new RoomType();
+      roomType.id = roomTypeId;
+      roomType.hotelId = roomTypeId;
+      roomType.isActive = true;
+      roomTypes.push(roomType);
+    });
+
+    void it('allows anonymous searches and returns only room fields', async (): Promise<void> => {
+      await request(server)
+        .get(url)
+        .query(times)
+        .expect(200)
+        .expect([
+          {
+            id: bookingInput.roomId,
+            roomTypeId: roomTypeId,
+            name: '101',
+            status: RoomStatus.ACTIVE,
+          },
+        ]);
+      assert.equal(bookingWrites.length, 0);
+    });
+
+    void it('returns an empty list for occupied rooms', async (): Promise<void> => {
+      bookingManager.getRepository(Booking).exists = (): Promise<boolean> =>
+        Promise.resolve(true);
+      await request(server).get(url).query(times).expect(200).expect([]);
+      assert.equal(bookingWrites.length, 0);
+    });
+
+    void it('validates required dates before formats and returns one message', async (): Promise<void> => {
+      const response: request.Response = await request(server)
+        .get(url)
+        .query({ startTime: 'invalid' })
+        .expect(400);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('message' in body);
+      assert.equal(body.message, 'Thời gian kết thúc không được để trống');
+    });
+
+    void it('rejects invalid dates, missing timezones, past or reversed ranges and extra fields', async (): Promise<void> => {
+      const invalidQueries = [
+        {},
+        { ...times, startTime: ' ' },
+        { ...times, startTime: 'invalid' },
+        { ...times, startTime: '2099-02-30T03:00:00Z' },
+        { ...times, startTime: '2099-12-01T03:00:00' },
+        { ...times, endTime: '2099-12-01T05:00:00' },
+        { ...times, startTime: '2000-01-01T00:00:00Z' },
+        { ...times, endTime: times.startTime },
+        { ...times, startTime: times.endTime, endTime: times.startTime },
+        { ...times, roomId: bookingInput.roomId },
+      ];
+      for (const query of invalidQueries) {
+        const response: request.Response = await request(server)
+          .get(url)
+          .query(query)
+          .expect(400);
+        const body: unknown = response.body;
+        assert.ok(typeof body === 'object' && body !== null);
+        assert.ok('message' in body && typeof body.message === 'string');
+      }
+      await request(server)
+        .get('/bookings/room-types/invalid/availability')
+        .query(times)
+        .expect(400);
+      await request(server)
+        .get(
+          '/bookings/room-types/00000000-0000-4000-8000-000000000001/availability',
+        )
+        .query(times)
+        .expect(404);
+      assert.equal(bookingWrites.length, 0);
+    });
+  });
 
   void it('allows staff to accept and reject pending bookings of their hotel', async (): Promise<void> => {
     assert.ok(currentUser);
@@ -577,6 +1201,1315 @@ void describe('Library authentication with optional role authorization (no datab
     assert.equal(bookingWrites.length, 0);
   });
 
+  void it('filters hotels using OR, handles empty filters and returns 404 for no matches', async (): Promise<void> => {
+    hotels = [];
+    const names: string[] = [
+      'The Aurora Hotel',
+      'Ocean Pearl Hotel',
+      'Pine Valley Retreat',
+      'Other Hotel',
+    ];
+    const cities: string[] = ['Hà Nội', 'Đà Nẵng', 'Đà Lạt', 'Huế'];
+    const addresses: string[] = [
+      '101 Phố mẫu',
+      '202 Phố mẫu',
+      'Beach Road',
+      '404 Phố mẫu',
+    ];
+    for (let index: number = 0; index < names.length; index += 1) {
+      const hotel: Hotel = new Hotel();
+      hotel.id = `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`;
+      hotel.name = names[index];
+      hotel.city = cities[index];
+      hotel.address = addresses[index];
+      hotel.description = null;
+      hotel.phone = '0901234567';
+      hotel.status = HotelStatus.ACTIVE;
+      hotel.freeCancellationHours = 24;
+      hotel.cancellationFeePercent = 30;
+      hotels.push(hotel);
+    }
+    const response: request.Response = await request(server)
+      .get('/hotels/filter')
+      .query({ name: ' AURORA ', city: ' Đà Nẵng ', address: ' beach ' })
+      .expect(200);
+    const body: unknown = response.body;
+    assert.ok(Array.isArray(body));
+    assert.equal(body.length, 3);
+    const resultIds: string[] = [];
+    for (const item of body) {
+      const hotel: unknown = item;
+      assert.ok(
+        typeof hotel === 'object' &&
+          hotel !== null &&
+          'id' in hotel &&
+          typeof hotel.id === 'string',
+      );
+      resultIds.push(hotel.id);
+    }
+    resultIds.sort();
+    assert.deepEqual(resultIds, [
+      '00000000-0000-4000-8000-000000000001',
+      '00000000-0000-4000-8000-000000000002',
+      '00000000-0000-4000-8000-000000000003',
+    ]);
+    const allHotels: request.Response = await request(server)
+      .get('/hotels')
+      .expect(200);
+    const noFilters: request.Response = await request(server)
+      .get('/hotels/filter')
+      .expect(200);
+    assert.deepEqual(noFilters.body, allHotels.body);
+    const blankFilters: request.Response = await request(server)
+      .get('/hotels/filter')
+      .query({ name: '', city: ' ', address: ' ' })
+      .expect(200);
+    assert.deepEqual(blankFilters.body, allHotels.body);
+    await request(server)
+      .get('/hotels/filter')
+      .query({ name: 'missing', city: 'missing', address: 'missing' })
+      .expect(404);
+    await request(server)
+      .get('/hotels/filter')
+      .query({ name: 'Aurora', page: '2' })
+      .expect(404);
+    hotels = [];
+    await request(server).get('/hotels/filter').expect(404);
+  });
+
+  void it('validates dynamic hotel filters and rejects status or other unsupported fields', async (): Promise<void> => {
+    const invalidQueries = [
+      { name: 'a'.repeat(151) },
+      { city: 'a'.repeat(101) },
+      { address: 'a'.repeat(256) },
+      { page: '0' },
+      { page: '-1' },
+      { page: '1.5' },
+      { page: 'abc' },
+      { page: '9007199254740991' },
+      { status: 'ACTIVE' },
+      { userId: 'untrusted' },
+    ];
+    for (const query of invalidQueries) {
+      const response: request.Response = await request(server)
+        .get('/hotels/filter')
+        .query(query)
+        .expect(400);
+      const body: unknown = response.body;
+      assert.ok(
+        typeof body === 'object' &&
+          body !== null &&
+          'message' in body &&
+          typeof body.message === 'string',
+      );
+    }
+  });
+
+  void it('publicly searches hotel names with case-insensitive matching and pages of 10', async (): Promise<void> => {
+    hotels = [];
+    for (let index: number = 1; index <= 11; index += 1) {
+      const hotel: Hotel = new Hotel();
+      hotel.id = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      hotel.name = `The Aurora ${String(index).padStart(2, '0')} Hotel`;
+      hotel.description = null;
+      hotel.address = '101 phố mẫu';
+      hotel.city = 'Hà Nội';
+      hotel.phone = '0901234567';
+      hotel.status = HotelStatus.ACTIVE;
+      hotel.freeCancellationHours = 24;
+      hotel.cancellationFeePercent = 30;
+      Reflect.set(hotel, 'roomTypes', [{ id: 'room-type-id' }]);
+      hotels.push(hotel);
+    }
+    const otherHotel: Hotel = new Hotel();
+    otherHotel.name = 'AA Other Hotel';
+    hotels.push(otherHotel);
+    const response: request.Response = await request(server)
+      .get('/hotels/filter')
+      .query({ name: ' aUrOrA ' })
+      .expect(200);
+    const body: unknown = response.body;
+    assert.ok(Array.isArray(body));
+    assert.equal(body.length, 10);
+    assert.deepEqual(body[0], {
+      id: '00000000-0000-4000-8000-000000000001',
+      name: 'The Aurora 01 Hotel',
+      description: null,
+      address: '101 phố mẫu',
+      city: 'Hà Nội',
+      phone: '0901234567',
+      status: 'ACTIVE',
+      freeCancellationHours: 24,
+      cancellationFeePercent: 30,
+    });
+    const nextResponse: request.Response = await request(server)
+      .get('/hotels/filter')
+      .query({ name: 'aurora', page: '2' })
+      .expect(200);
+    const nextBody: unknown = nextResponse.body;
+    assert.ok(Array.isArray(nextBody));
+    assert.equal(nextBody.length, 1);
+    const nextHotel: unknown = nextBody[0];
+    assert.ok(
+      typeof nextHotel === 'object' &&
+        nextHotel !== null &&
+        'name' in nextHotel,
+    );
+    assert.equal(nextHotel.name, 'The Aurora 11 Hotel');
+    await request(server)
+      .get('/hotels/filter')
+      .query({ name: 'aurora', page: '3' })
+      .expect(404);
+    await request(server)
+      .get('/hotels/filter')
+      .query({ name: 'missing' })
+      .expect(404);
+    const allHotels: request.Response = await request(server)
+      .get('/hotels?page=2')
+      .expect(200);
+    for (const name of ['', '   ']) {
+      const blankSearch: request.Response = await request(server)
+        .get('/hotels/filter')
+        .query({ name: name, page: '2' })
+        .expect(200);
+      assert.deepEqual(blankSearch.body, allHotels.body);
+    }
+  });
+
+  void it('validates the name and page before searching hotels', async (): Promise<void> => {
+    const invalidQueries = [
+      { name: '', page: '0' },
+      { name: 'a'.repeat(151) },
+      { name: 'aurora', page: '0' },
+      { name: 'aurora', page: '-1' },
+      { name: 'aurora', page: '1.5' },
+      { name: 'aurora', page: 'abc' },
+      { name: 'aurora', page: '9007199254740991' },
+      { name: 'aurora', userId: 'untrusted' },
+    ];
+    for (const query of invalidQueries) {
+      const response: request.Response = await request(server)
+        .get('/hotels/filter')
+        .query(query)
+        .expect(400);
+      const body: unknown = response.body;
+      assert.ok(
+        typeof body === 'object' &&
+          body !== null &&
+          'message' in body &&
+          typeof body.message === 'string',
+      );
+    }
+  });
+
+  void it('lets the assigned manager disable a room, block new bookings and reopen it', async (): Promise<void> => {
+    const roomId: string = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    const existingBookings: string = JSON.stringify(bookings);
+    await request(server)
+      .patch(`/rooms/${roomId}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' })
+      .expect(200)
+      .expect('Cập nhật thông tin phòng thành công');
+    assert.equal(JSON.stringify(bookings), existingBookings);
+
+    currentUser.role = Role.CUSTOMER;
+    currentUser.hotelId = null;
+    await request(server)
+      .post('/bookings')
+      .set('Authorization', `Bearer ${token}`)
+      .send(bookingInput)
+      .expect(400);
+    assert.equal(bookingWrites.length, 0);
+
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    await request(server)
+      .patch(`/rooms/${roomId}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'ACTIVE' })
+      .expect(200);
+    currentUser.role = Role.CUSTOMER;
+    currentUser.hotelId = null;
+    await request(server)
+      .post('/bookings')
+      .set('Authorization', `Bearer ${token}`)
+      .send(bookingInput)
+      .expect(201);
+    assert.equal(bookingWrites.length, 1);
+  });
+
+  void it('allows assigned staff room status changes and rejects missing rooms or invalid inputs', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.STAFF;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    const url: string = '/rooms/27ab2c50-c5c6-42cf-928a-140143c0d8f2/status';
+    await request(server)
+      .patch(url)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' })
+      .expect(200);
+    await request(server)
+      .patch('/rooms/00000000-0000-4000-8000-000000000001/status')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' })
+      .expect(404);
+    await request(server)
+      .patch('/rooms/invalid/status')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' })
+      .expect(400);
+    for (const input of [
+      {},
+      { status: null },
+      { status: 'CANCEL' },
+      { status: 1 },
+      { status: 'inactive' },
+    ]) {
+      await request(server)
+        .patch(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send(input)
+        .expect(400);
+    }
+  });
+
+  void it('requires authentication and denies room status changes by admins, customers and staff or managers outside their hotel', async (): Promise<void> => {
+    const url: string = '/rooms/27ab2c50-c5c6-42cf-928a-140143c0d8f2/status';
+    await request(server).patch(url).send({ status: 'INACTIVE' }).expect(401);
+    assert.ok(currentUser);
+    const token: string = sign({ sub: userId, role: Role.STAFF });
+    for (const role of [Role.CUSTOMER, Role.ADMIN]) {
+      currentUser.role = role;
+      currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+      await request(server)
+        .patch(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: 'INACTIVE' })
+        .expect(403);
+    }
+    for (const role of [Role.STAFF, Role.MANAGER]) {
+      currentUser.role = role;
+      for (const hotelId of [null, '00000000-0000-4000-8000-000000000001']) {
+        currentUser.hotelId = hotelId;
+        await request(server)
+          .patch(url)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ status: 'INACTIVE' })
+          .expect(403);
+      }
+    }
+  });
+
+  void it('lets managers create one or multiple active rooms within their own hotel', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .post(roomCreationUrl)
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: '101' }, { name: '102' }])
+      .expect(201)
+      .expect([
+        {
+          id: '00000000-0000-4000-8000-000000000001',
+          roomTypeId: currentUser.hotelId,
+          name: '101',
+          status: RoomStatus.ACTIVE,
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000002',
+          roomTypeId: currentUser.hotelId,
+          name: '102',
+          status: RoomStatus.ACTIVE,
+        },
+      ]);
+    await request(server)
+      .post(roomCreationUrl)
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: ' 103 ' }])
+      .expect(201)
+      .expect([
+        {
+          id: '00000000-0000-4000-8000-000000000003',
+          roomTypeId: currentUser.hotelId,
+          name: '103',
+          status: RoomStatus.ACTIVE,
+        },
+      ]);
+    assert.equal(roomRecords.length, 3);
+  });
+
+  void it('requires a manager with a hotel assignment and denies access to another hotel room type', async (): Promise<void> => {
+    await request(server)
+      .post(roomCreationUrl)
+      .send([{ name: '101' }])
+      .expect(401);
+    assert.ok(currentUser);
+    const token: string = sign({ sub: userId, role: Role.MANAGER });
+    for (const role of [Role.ADMIN, Role.STAFF, Role.CUSTOMER]) {
+      currentUser.role = role;
+      currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+      await request(server)
+        .post(roomCreationUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send([{ name: '101' }])
+        .expect(403);
+    }
+    currentUser.role = Role.MANAGER;
+    for (const hotelId of [null, '27ab2c50-c5c6-42cf-928a-140143c0d8f2']) {
+      currentUser.hotelId = hotelId;
+      await request(server)
+        .post(roomCreationUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send([{ name: '101' }])
+        .expect(403);
+    }
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    currentUser.status = UserStatus.INACTIVE;
+    await request(server)
+      .post(roomCreationUrl)
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: '101' }])
+      .expect(401);
+    assert.equal(roomRecords.length, 0);
+  });
+
+  void it('rejects invalid room type IDs and missing room types before creating rooms', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .post('/room-types/invalid/rooms')
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: '101' }])
+      .expect(400);
+    await request(server)
+      .post('/room-types/00000000-0000-4000-8000-000000000099/rooms')
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: '101' }])
+      .expect(404);
+    assert.equal(roomRecords.length, 0);
+  });
+
+  void it('validates the entire room list and rejects fields other than name without partial inserts', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    const invalidInputs = [
+      {},
+      [],
+      ['101'],
+      [null],
+      [[]],
+      [{ name: '101' }, {}],
+      [{ name: '101' }, { name: ' ' }],
+      [{ name: '101' }, { name: 102 }],
+      [{ name: '101' }, { name: 'x'.repeat(51) }],
+      [{ name: '101' }, { name: '102', status: RoomStatus.INACTIVE }],
+      [{ name: '101' }, { name: '102', roomTypeId: currentUser.hotelId }],
+      [{ name: '101', id: '00000000-0000-4000-8000-000000000001' }],
+      [{ name: '101', bookings: [] }],
+    ];
+    for (const input of invalidInputs) {
+      const response: request.Response = await request(server)
+        .post(roomCreationUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send(input)
+        .expect(400);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('message' in body && typeof body.message === 'string');
+    }
+    const requiredError: request.Response = await request(server)
+      .post(roomCreationUrl)
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: 'x'.repeat(51) }, {}])
+      .expect(400);
+    const requiredBody: unknown = requiredError.body;
+    assert.ok(typeof requiredBody === 'object' && requiredBody !== null);
+    assert.ok(
+      'message' in requiredBody &&
+        requiredBody.message === 'Tên phòng không được để trống',
+    );
+    assert.equal(roomRecords.length, 0);
+  });
+
+  void it('rejects duplicate names within the submitted room list', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .post(roomCreationUrl)
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: '101' }, { name: ' 101 ' }])
+      .expect(400);
+    assert.equal(roomRecords.length, 0);
+  });
+
+  void it('rejects names already assigned to another room type in the same hotel without inserting the rest', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const otherType: RoomType = new RoomType();
+    otherType.id = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    otherType.hotelId = currentUser.hotelId;
+    roomTypes.push(otherType);
+    const existingRoom: Room = new Room();
+    existingRoom.id = 'existing-room-id';
+    existingRoom.roomTypeId = otherType.id;
+    existingRoom.name = '101';
+    existingRoom.status = RoomStatus.ACTIVE;
+    roomRecords.push(existingRoom);
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .post(roomCreationUrl)
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: '101' }, { name: '102' }])
+      .expect(409);
+    assert.equal(roomRecords.length, 1);
+    assert.equal(roomRecords[0].id, existingRoom.id);
+  });
+
+  void it('allows a room name already used by a different hotel', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const otherType: RoomType = new RoomType();
+    otherType.id = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    otherType.hotelId = '00000000-0000-4000-8000-000000000099';
+    roomTypes.push(otherType);
+    const existingRoom: Room = new Room();
+    existingRoom.id = 'existing-room-id';
+    existingRoom.roomTypeId = otherType.id;
+    existingRoom.name = '101';
+    existingRoom.status = RoomStatus.ACTIVE;
+    roomRecords.push(existingRoom);
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .post(roomCreationUrl)
+      .set('Authorization', `Bearer ${token}`)
+      .send([{ name: '101' }])
+      .expect(201);
+    assert.equal(roomRecords.length, 2);
+  });
+
+  void it('lets managers create active room types only in their context hotel', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .post('/room-types?hotelId=27ab2c50-c5c6-42cf-928a-140143c0d8f2')
+      .set('Authorization', `Bearer ${token}`)
+      .send(roomTypeInput)
+      .expect(201)
+      .expect({
+        id: '507af7ad-591e-4e31-9cc4-35a78796eb43',
+        hotelId: currentUser.hotelId,
+        name: roomTypeInput.name,
+        description: null,
+        capacity: roomTypeInput.capacity,
+        pricePerHour: roomTypeInput.pricePerHour,
+        isActive: true,
+      });
+    assert.equal(roomTypes.length, 1);
+    assert.equal(roomTypes[0].hotelId, currentUser.hotelId);
+    assert.equal(roomTypes[0].isActive, true);
+    assert.equal(roomTypes[0].rooms, undefined);
+  });
+
+  void it('accepts optional room type descriptions and a zero hourly price', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    for (const description of [null, 'Phòng đôi rộng rãi']) {
+      const response: request.Response = await request(server)
+        .post('/room-types')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...roomTypeInput, description, capacity: 1, pricePerHour: 0 })
+        .expect(201);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('description' in body && body.description === description);
+      assert.ok('capacity' in body && body.capacity === 1);
+      assert.ok('pricePerHour' in body && body.pricePerHour === 0);
+    }
+  });
+
+  void it('requires an active manager and denies admins, staff and customers when creating room types', async (): Promise<void> => {
+    await request(server).post('/room-types').send(roomTypeInput).expect(401);
+    assert.ok(currentUser);
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId, role: Role.MANAGER });
+    for (const role of [Role.ADMIN, Role.STAFF, Role.CUSTOMER]) {
+      currentUser.role = role;
+      await request(server)
+        .post('/room-types')
+        .set('Authorization', `Bearer ${token}`)
+        .send(roomTypeInput)
+        .expect(403);
+    }
+    currentUser.role = Role.MANAGER;
+    currentUser.status = UserStatus.INACTIVE;
+    await request(server)
+      .post('/room-types')
+      .set('Authorization', `Bearer ${token}`)
+      .send(roomTypeInput)
+      .expect(401);
+    assert.equal(roomTypes.length, 0);
+  });
+
+  void it('rejects managers without an assigned hotel or whose hotel is missing', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = null;
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .post('/room-types')
+      .set('Authorization', `Bearer ${token}`)
+      .send(roomTypeInput)
+      .expect(403);
+    currentUser.hotelId = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    await request(server)
+      .post('/room-types')
+      .set('Authorization', `Bearer ${token}`)
+      .send(roomTypeInput)
+      .expect(404);
+    assert.equal(roomTypes.length, 0);
+  });
+
+  void it('validates room type input in order and rejects client hotel IDs, activity flags and relations', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    const requiredError: request.Response = await request(server)
+      .post('/room-types')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...roomTypeInput, name: 123, capacity: null })
+      .expect(400);
+    const requiredBody: unknown = requiredError.body;
+    assert.ok(typeof requiredBody === 'object' && requiredBody !== null);
+    assert.ok(
+      'message' in requiredBody &&
+        requiredBody.message === 'Sức chứa không được để trống',
+    );
+
+    const invalidInputs = [
+      {},
+      { ...roomTypeInput, name: ' ' },
+      { ...roomTypeInput, name: 123 },
+      { ...roomTypeInput, name: 'x'.repeat(101) },
+      { ...roomTypeInput, description: 123 },
+      { ...roomTypeInput, capacity: '2' },
+      { ...roomTypeInput, capacity: 0 },
+      { ...roomTypeInput, capacity: -1 },
+      { ...roomTypeInput, capacity: 1.5 },
+      { ...roomTypeInput, capacity: 2147483648 },
+      { ...roomTypeInput, pricePerHour: null },
+      { ...roomTypeInput, pricePerHour: '150000' },
+      { ...roomTypeInput, pricePerHour: -1 },
+      { ...roomTypeInput, pricePerHour: 1.5 },
+      { ...roomTypeInput, pricePerHour: 2147483648 },
+      { ...roomTypeInput, hotelId: currentUser.hotelId },
+      { ...roomTypeInput, hotelId: '27ab2c50-c5c6-42cf-928a-140143c0d8f2' },
+      { ...roomTypeInput, id: '507af7ad-591e-4e31-9cc4-35a78796eb43' },
+      { ...roomTypeInput, isActive: false },
+      { ...roomTypeInput, hotel: {} },
+      { ...roomTypeInput, rooms: [] },
+    ];
+    for (const input of invalidInputs) {
+      const response: request.Response = await request(server)
+        .post('/room-types')
+        .set('Authorization', `Bearer ${token}`)
+        .send(input)
+        .expect(400);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('message' in body && typeof body.message === 'string');
+    }
+    assert.equal(roomTypes.length, 0);
+  });
+
+  void it('publicly lists rooms and room types with basic responses in pages of 10', async (): Promise<void> => {
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    for (let index: number = 11; index >= 1; index -= 1) {
+      const roomType: RoomType = new RoomType();
+      roomType.id = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      roomType.hotelId = hotelId;
+      roomType.name = `Room type ${String(index).padStart(2, '0')}`;
+      roomType.description = null;
+      roomType.capacity = 2;
+      roomType.pricePerHour = 80000;
+      roomType.isActive = true;
+      const room: Room = new Room();
+      room.id = `10000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      room.roomTypeId = roomType.id;
+      room.name = `Room ${String(index).padStart(2, '0')}`;
+      room.status = RoomStatus.ACTIVE;
+      roomType.rooms = [room];
+      Reflect.set(room, 'bookings', [{ userId: 'private-user' }]);
+      roomTypes.push(roomType);
+      roomRecords.push(room);
+    }
+
+    const roomResponse: request.Response = await request(server)
+      .get('/rooms')
+      .expect(200);
+    const roomBody: unknown = roomResponse.body;
+    assert.ok(Array.isArray(roomBody));
+    assert.equal(roomBody.length, 10);
+    assert.deepEqual(roomBody[0], {
+      id: '10000000-0000-4000-8000-000000000001',
+      roomTypeId: '00000000-0000-4000-8000-000000000001',
+      name: 'Room 01',
+      status: 'ACTIVE',
+    });
+    await request(server)
+      .get('/rooms?page=2')
+      .expect(200)
+      .expect([
+        {
+          id: '10000000-0000-4000-8000-000000000011',
+          roomTypeId: '00000000-0000-4000-8000-000000000011',
+          name: 'Room 11',
+          status: 'ACTIVE',
+        },
+      ]);
+
+    const typeResponse: request.Response = await request(server)
+      .get('/room-types')
+      .expect(200);
+    const typeBody: unknown = typeResponse.body;
+    assert.ok(Array.isArray(typeBody));
+    assert.equal(typeBody.length, 10);
+    assert.deepEqual(typeBody[0], {
+      id: '00000000-0000-4000-8000-000000000001',
+      hotelId: hotelId,
+      name: 'Room type 01',
+      description: null,
+      capacity: 2,
+      pricePerHour: 80000,
+      isActive: true,
+    });
+    await request(server)
+      .get('/room-types?page=2')
+      .expect(200)
+      .expect([
+        {
+          id: '00000000-0000-4000-8000-000000000011',
+          hotelId: hotelId,
+          name: 'Room type 11',
+          description: null,
+          capacity: 2,
+          pricePerHour: 80000,
+          isActive: true,
+        },
+      ]);
+    await request(server).get('/rooms?page=3').expect(404);
+    await request(server).get('/room-types?page=3').expect(404);
+  });
+
+  void it('returns 404 for empty room and room type lists and rejects invalid pages', async (): Promise<void> => {
+    for (const url of ['/rooms', '/room-types']) {
+      await request(server).get(url).expect(404);
+      for (const page of ['0', '-1', '1.5', 'abc', '9007199254740991']) {
+        await request(server).get(`${url}?page=${page}`).expect(400);
+      }
+    }
+  });
+
+  void it('publicly returns hotel details with nested room type responses', async (): Promise<void> => {
+    const hotel: Hotel = new Hotel();
+    hotel.id = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    hotel.name = 'The Aurora Hotel';
+    hotel.description = null;
+    hotel.address = '101 phố mẫu';
+    hotel.city = 'Hà Nội';
+    hotel.phone = '0901234567';
+    hotel.status = HotelStatus.ACTIVE;
+    hotel.freeCancellationHours = 24;
+    hotel.cancellationFeePercent = 30;
+    Reflect.set(hotel, 'staffs', [{ passwordHash: 'private' }]);
+    const roomType: RoomType = new RoomType();
+    roomType.id = 'ec0da97c-81b9-489b-a021-a836e2d450f3';
+    roomType.hotelId = hotel.id;
+    roomType.name = 'Aurora Deluxe';
+    roomType.description = null;
+    roomType.capacity = 2;
+    roomType.pricePerHour = 80000;
+    roomType.isActive = true;
+    hotel.roomTypes = [roomType];
+    roomTypes = [roomType];
+    hotels = [hotel];
+    await request(server)
+      .get(`/hotels/${hotel.id}`)
+      .expect(200)
+      .expect({
+        id: hotel.id,
+        name: hotel.name,
+        description: null,
+        address: hotel.address,
+        city: hotel.city,
+        phone: hotel.phone,
+        status: hotel.status,
+        freeCancellationHours: 24,
+        cancellationFeePercent: 30,
+        roomTypes: [
+          {
+            id: roomType.id,
+            hotelId: hotel.id,
+            name: roomType.name,
+            description: null,
+            capacity: 2,
+            pricePerHour: 80000,
+            isActive: true,
+          },
+        ],
+      });
+    hotel.roomTypes = [];
+    roomTypes = [];
+    const response: request.Response = await request(server)
+      .get(`/hotels/${hotel.id}`)
+      .expect(200);
+    const body: unknown = response.body;
+    assert.ok(typeof body === 'object' && body !== null && 'roomTypes' in body);
+    assert.deepEqual(body.roomTypes, []);
+  });
+
+  void it('validates hotel detail IDs and returns 404 for missing hotels', async (): Promise<void> => {
+    await request(server).get('/hotels/invalid').expect(400);
+    await request(server)
+      .get('/hotels/00000000-0000-4000-8000-000000000001')
+      .expect(404);
+  });
+
+  void it('paginates room types inside hotel detail and excludes other hotels', async (): Promise<void> => {
+    const hotel: Hotel = hotels[0];
+    for (let index: number = 1; index <= 11; index += 1) {
+      const roomType: RoomType = new RoomType();
+      roomType.id = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      roomType.hotelId = hotel.id;
+      roomType.name = `Type ${String(index).padStart(2, '0')}`;
+      roomType.description = null;
+      roomType.capacity = 2;
+      roomType.pricePerHour = 80000;
+      roomType.isActive = true;
+      roomTypes.push(roomType);
+    }
+    const otherRoomType: RoomType = new RoomType();
+    otherRoomType.hotelId = '00000000-0000-4000-8000-000000000099';
+    otherRoomType.name = 'Other hotel';
+    roomTypes.push(otherRoomType);
+    const firstPage: request.Response = await request(server)
+      .get(`/hotels/${hotel.id}`)
+      .expect(200);
+    const firstBody: unknown = firstPage.body;
+    assert.ok(
+      typeof firstBody === 'object' &&
+        firstBody !== null &&
+        'roomTypes' in firstBody &&
+        Array.isArray(firstBody.roomTypes),
+    );
+    assert.equal(firstBody.roomTypes.length, 10);
+
+    const secondPage: request.Response = await request(server)
+      .get(`/hotels/${hotel.id}?page=2`)
+      .expect(200);
+    const secondBody: unknown = secondPage.body;
+    assert.ok(
+      typeof secondBody === 'object' &&
+        secondBody !== null &&
+        'roomTypes' in secondBody,
+    );
+    assert.deepEqual(secondBody.roomTypes, [
+      {
+        id: '00000000-0000-4000-8000-000000000011',
+        hotelId: hotel.id,
+        name: 'Type 11',
+        description: null,
+        capacity: 2,
+        pricePerHour: 80000,
+        isActive: true,
+      },
+    ]);
+    for (const page of ['0', '-1', '1.5', 'abc']) {
+      await request(server).get(`/hotels/${hotel.id}?page=${page}`).expect(400);
+    }
+  });
+
+  void it('publicly returns room type details with room IDs and statuses for selecting a booking room', async (): Promise<void> => {
+    const roomType: RoomType = new RoomType();
+    roomType.id = 'ec0da97c-81b9-489b-a021-a836e2d450f3';
+    roomType.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    roomType.name = 'Aurora Deluxe';
+    roomType.description = null;
+    roomType.capacity = 2;
+    roomType.pricePerHour = 80000;
+    roomType.isActive = true;
+    const room: Room = new Room();
+    room.id = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    room.roomTypeId = roomType.id;
+    room.name = '101';
+    room.status = RoomStatus.ACTIVE;
+    Reflect.set(room, 'bookings', [{ userId: 'private-user' }]);
+    roomType.rooms = [room];
+    roomTypes = [roomType];
+    roomRecords = [room];
+
+    await request(server)
+      .get(`/room-types/${roomType.id}`)
+      .expect(200)
+      .expect({
+        id: roomType.id,
+        hotelId: roomType.hotelId,
+        name: roomType.name,
+        description: null,
+        capacity: 2,
+        pricePerHour: 80000,
+        isActive: true,
+        rooms: [
+          {
+            id: room.id,
+            roomTypeId: roomType.id,
+            name: '101',
+            status: 'ACTIVE',
+          },
+        ],
+      });
+
+    roomType.rooms = [];
+    roomRecords = [];
+    const response: request.Response = await request(server)
+      .get(`/room-types/${roomType.id}`)
+      .expect(200);
+    const body: unknown = response.body;
+    assert.ok(typeof body === 'object' && body !== null && 'rooms' in body);
+    assert.deepEqual(body.rooms, []);
+  });
+
+  void it('paginates only rooms belonging to the selected room type inside detail', async (): Promise<void> => {
+    const roomType: RoomType = new RoomType();
+    roomType.id = 'ec0da97c-81b9-489b-a021-a836e2d450f3';
+    roomType.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    roomType.name = 'Aurora Deluxe';
+    roomType.description = null;
+    roomType.capacity = 2;
+    roomType.pricePerHour = 80000;
+    roomType.isActive = true;
+    roomTypes = [roomType];
+    for (let index: number = 1; index <= 11; index += 1) {
+      const room: Room = new Room();
+      room.id = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      room.roomTypeId = roomType.id;
+      room.name = `Room ${String(index).padStart(2, '0')}`;
+      room.status = RoomStatus.ACTIVE;
+      roomRecords.push(room);
+    }
+    const otherRoom: Room = new Room();
+    otherRoom.name = 'Other room type';
+    otherRoom.roomTypeId = '00000000-0000-4000-8000-000000000099';
+    roomRecords.push(otherRoom);
+    const firstPage: request.Response = await request(server)
+      .get(`/room-types/${roomType.id}`)
+      .expect(200);
+    const firstBody: unknown = firstPage.body;
+    assert.ok(
+      typeof firstBody === 'object' &&
+        firstBody !== null &&
+        'rooms' in firstBody &&
+        Array.isArray(firstBody.rooms),
+    );
+    assert.equal(firstBody.rooms.length, 10);
+    const secondPage: request.Response = await request(server)
+      .get(`/room-types/${roomType.id}?page=2`)
+      .expect(200);
+    const secondBody: unknown = secondPage.body;
+    assert.ok(
+      typeof secondBody === 'object' &&
+        secondBody !== null &&
+        'rooms' in secondBody,
+    );
+    assert.deepEqual(secondBody.rooms, [
+      {
+        id: '00000000-0000-4000-8000-000000000011',
+        roomTypeId: roomType.id,
+        name: 'Room 11',
+        status: 'ACTIVE',
+      },
+    ]);
+    for (const page of ['0', '-1', '1.5', 'abc']) {
+      await request(server)
+        .get(`/room-types/${roomType.id}?page=${page}`)
+        .expect(400);
+    }
+  });
+
+  void it('rejects invalid room type IDs and returns 404 for missing room types', async (): Promise<void> => {
+    await request(server).get('/room-types/invalid').expect(400);
+    await request(server)
+      .get('/room-types/00000000-0000-4000-8000-000000000001')
+      .expect(404);
+  });
+
+  void it('publicly lists only room types belonging to the selected hotel', async (): Promise<void> => {
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const roomType: RoomType = new RoomType();
+    roomType.id = 'ec0da97c-81b9-489b-a021-a836e2d450f3';
+    roomType.hotelId = hotelId;
+    roomType.name = 'Aurora Deluxe';
+    roomType.description = null;
+    roomType.capacity = 2;
+    roomType.pricePerHour = 80000;
+    roomType.isActive = true;
+    Reflect.set(roomType, 'rooms', [{ id: 'private-room-id' }]);
+    Reflect.set(roomType, 'hotel', { name: 'The Aurora Hotel' });
+    const otherRoomType: RoomType = new RoomType();
+    otherRoomType.hotelId = '00000000-0000-4000-8000-000000000001';
+    otherRoomType.name = 'Other hotel room type';
+    roomTypes = [otherRoomType, roomType];
+
+    await request(server)
+      .get(`/hotels/${hotelId}/room-types`)
+      .expect(200)
+      .expect([
+        {
+          id: roomType.id,
+          hotelId: hotelId,
+          name: 'Aurora Deluxe',
+          description: null,
+          capacity: 2,
+          pricePerHour: 80000,
+          isActive: true,
+        },
+      ]);
+  });
+
+  void it('validates hotel UUID and returns 404 for missing hotels or empty room types', async (): Promise<void> => {
+    await request(server).get('/hotels/invalid/room-types').expect(400);
+    await request(server)
+      .get('/hotels/00000000-0000-4000-8000-000000000001/room-types')
+      .expect(404);
+    await request(server)
+      .get('/hotels/19b2d2b7-fb63-4b05-a290-25af17a76529/room-types')
+      .expect(404);
+  });
+
+  void it('publicly lists hotels in pages of 10 without returning relations', async (): Promise<void> => {
+    hotels = [];
+    for (let index: number = 11; index >= 1; index -= 1) {
+      const hotel: Hotel = new Hotel();
+      hotel.id = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      hotel.name = `Hotel ${String(index).padStart(2, '0')}`;
+      hotel.description = null;
+      hotel.address = '101 phố mẫu';
+      hotel.city = 'Hà Nội';
+      hotel.phone = '0901234567';
+      hotel.status = HotelStatus.ACTIVE;
+      hotel.freeCancellationHours = 24;
+      hotel.cancellationFeePercent = 30;
+      Reflect.set(hotel, 'staffs', [{ passwordHash: 'private' }]);
+      hotels.push(hotel);
+    }
+    const response: request.Response = await request(server)
+      .get('/hotels')
+      .expect(200);
+    const body: unknown = response.body;
+    assert.ok(Array.isArray(body));
+    assert.equal(body.length, 10);
+    assert.deepEqual(body[0], {
+      id: '00000000-0000-4000-8000-000000000001',
+      name: 'Hotel 01',
+      description: null,
+      address: '101 phố mẫu',
+      city: 'Hà Nội',
+      phone: '0901234567',
+      status: HotelStatus.ACTIVE,
+      freeCancellationHours: 24,
+      cancellationFeePercent: 30,
+    });
+    const nextPage: request.Response = await request(server)
+      .get('/hotels?page=2')
+      .expect(200);
+    const nextBody: unknown = nextPage.body;
+    assert.ok(Array.isArray(nextBody));
+    assert.equal(nextBody.length, 1);
+    const nextHotel: unknown = nextBody[0];
+    assert.ok(
+      typeof nextHotel === 'object' &&
+        nextHotel !== null &&
+        'name' in nextHotel,
+    );
+    assert.equal(nextHotel.name, 'Hotel 11');
+    await request(server).get('/hotels?page=3').expect(404);
+  });
+
+  void it('returns 404 for an empty hotel list and 400 for invalid pages', async (): Promise<void> => {
+    hotels = [];
+    await request(server).get('/hotels').expect(404);
+    for (const page of ['0', '-1', '1.5', 'abc', '9007199254740991']) {
+      await request(server).get(`/hotels?page=${page}`).expect(400);
+    }
+  });
+
+  void it('lets the hotel manager disable and re-enable bookings without modifying existing bookings', async (): Promise<void> => {
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const previousBookings: string = JSON.stringify(bookings);
+    const token: string = sign({ sub: userId });
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = hotelId;
+    await request(server)
+      .patch(`/hotels/${hotelId}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' })
+      .expect(200)
+      .expect('Cập nhật thông tin khách sạn thành công');
+    assert.equal(hotels[0].status, HotelStatus.INACTIVE);
+    assert.equal(JSON.stringify(bookings), previousBookings);
+
+    currentUser.role = Role.CUSTOMER;
+    currentUser.hotelId = null;
+    await request(server)
+      .post('/bookings')
+      .set('Authorization', `Bearer ${token}`)
+      .send(bookingInput)
+      .expect(400);
+    assert.equal(bookingWrites.length, 0);
+
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = hotelId;
+    await request(server)
+      .patch(`/hotels/${hotelId}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'ACTIVE' })
+      .expect(200);
+    currentUser.role = Role.CUSTOMER;
+    currentUser.hotelId = null;
+    await request(server)
+      .post('/bookings')
+      .set('Authorization', `Bearer ${token}`)
+      .send(bookingInput)
+      .expect(201);
+    assert.equal(bookingWrites.length, 1);
+  });
+
+  void it('allows admin status updates and returns 404 for a missing hotel', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.ADMIN;
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .patch(`/hotels/${hotels[0].id}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE', name: 'Updated name' })
+      .expect(200);
+    assert.equal(hotels[0].status, HotelStatus.INACTIVE);
+    assert.equal(hotels[0].name, 'Updated name');
+    await request(server)
+      .patch('/hotels/00000000-0000-4000-8000-000000000001/status')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' })
+      .expect(404);
+  });
+
+  void it('requires authentication and denies hotel status updates by unauthorized roles or managers', async (): Promise<void> => {
+    const url: string = `/hotels/${hotels[0].id}/status`;
+    await request(server).patch(url).send({ status: 'INACTIVE' }).expect(401);
+    assert.ok(currentUser);
+    const token: string = sign({ sub: userId, role: Role.ADMIN });
+    for (const role of [Role.CUSTOMER, Role.STAFF]) {
+      currentUser.role = role;
+      currentUser.hotelId = hotels[0].id;
+      await request(server)
+        .patch(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: 'INACTIVE' })
+        .expect(403);
+    }
+    currentUser.role = Role.MANAGER;
+    for (const hotelId of [null, '00000000-0000-4000-8000-000000000001']) {
+      currentUser.hotelId = hotelId;
+      await request(server)
+        .patch(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: 'INACTIVE' })
+        .expect(403);
+    }
+    assert.equal(hotels[0].status, HotelStatus.ACTIVE);
+  });
+
+  void it('validates hotel status and UUID before changing data', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.ADMIN;
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .patch('/hotels/invalid/status')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' })
+      .expect(400);
+    for (const input of [
+      {},
+      { status: 'CANCEL' },
+      { status: null },
+      { status: 1 },
+      { status: 'inactive' },
+    ]) {
+      await request(server)
+        .patch(`/hotels/${hotels[0].id}/status`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(input)
+        .expect(400);
+    }
+    assert.equal(hotels[0].status, HotelStatus.ACTIVE);
+  });
+
+  void it('allows admins to create an active hotel and returns its generated ID', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.ADMIN;
+    const token: string = sign({ sub: userId });
+    const previousCount: number = hotels.length;
+    await request(server)
+      .post('/hotels')
+      .set('Authorization', `Bearer ${token}`)
+      .send(hotelInput)
+      .expect(201)
+      .expect({
+        id: 'fcdefdd2-ae2b-4acf-b392-3789959b72ef',
+        name: hotelInput.name,
+        description: null,
+        address: hotelInput.address,
+        city: hotelInput.city,
+        phone: hotelInput.phone,
+        status: HotelStatus.ACTIVE,
+        freeCancellationHours: hotelInput.freeCancellationHours,
+        cancellationFeePercent: hotelInput.cancellationFeePercent,
+      });
+    assert.equal(hotels.length, previousCount + 1);
+    const savedHotel: Hotel = hotels[hotels.length - 1];
+    assert.equal(savedHotel.status, HotelStatus.ACTIVE);
+    assert.equal(savedHotel.description, null);
+    assert.equal(savedHotel.staffs, undefined);
+    assert.equal(savedHotel.roomTypes, undefined);
+  });
+
+  void it('accepts null or string descriptions and cancellation policy boundaries when creating hotels', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.ADMIN;
+    const token: string = sign({ sub: userId });
+    for (const description of [null, 'Khách sạn mới']) {
+      for (const cancellationFeePercent of [0, 100]) {
+        const response: request.Response = await request(server)
+          .post('/hotels')
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            ...hotelInput,
+            description,
+            freeCancellationHours: 0,
+            cancellationFeePercent,
+          })
+          .expect(201);
+        const body: unknown = response.body;
+        assert.ok(typeof body === 'object' && body !== null);
+        assert.ok('description' in body && body.description === description);
+        assert.ok(
+          'freeCancellationHours' in body && body.freeCancellationHours === 0,
+        );
+        assert.ok(
+          'cancellationFeePercent' in body &&
+            body.cancellationFeePercent === cancellationFeePercent,
+        );
+      }
+    }
+  });
+
+  void it('requires an active admin and current database roles to create hotels', async (): Promise<void> => {
+    const previousCount: number = hotels.length;
+    await request(server).post('/hotels').send(hotelInput).expect(401);
+    assert.ok(currentUser);
+    const token: string = sign({ sub: userId, role: Role.ADMIN });
+    for (const role of [Role.CUSTOMER, Role.STAFF, Role.MANAGER]) {
+      currentUser.role = role;
+      await request(server)
+        .post('/hotels')
+        .set('Authorization', `Bearer ${token}`)
+        .send(hotelInput)
+        .expect(403);
+    }
+    currentUser.role = Role.ADMIN;
+    currentUser.status = UserStatus.INACTIVE;
+    await request(server)
+      .post('/hotels')
+      .set('Authorization', `Bearer ${token}`)
+      .send(hotelInput)
+      .expect(401);
+    assert.equal(hotels.length, previousCount);
+  });
+
+  void it('validates hotel fields in order and rejects IDs, status and relations from clients', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.ADMIN;
+    const token: string = sign({ sub: userId });
+    const previousCount: number = hotels.length;
+    const requiredError: request.Response = await request(server)
+      .post('/hotels')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...hotelInput, name: 123, phone: ' ' })
+      .expect(400);
+    const requiredBody: unknown = requiredError.body;
+    assert.ok(typeof requiredBody === 'object' && requiredBody !== null);
+    assert.ok(
+      'message' in requiredBody &&
+        requiredBody.message === 'Số điện thoại không được để trống',
+    );
+
+    const invalidInputs = [
+      {},
+      { ...hotelInput, name: ' ' },
+      { ...hotelInput, name: 123, address: 'x'.repeat(256) },
+      { ...hotelInput, name: 'x'.repeat(151) },
+      { ...hotelInput, address: 'x'.repeat(256) },
+      { ...hotelInput, city: 'x'.repeat(101) },
+      { ...hotelInput, phone: '1'.repeat(16) },
+      { ...hotelInput, description: 123 },
+      { ...hotelInput, freeCancellationHours: null },
+      { ...hotelInput, freeCancellationHours: '6' },
+      { ...hotelInput, freeCancellationHours: -1 },
+      { ...hotelInput, freeCancellationHours: 1.5 },
+      { ...hotelInput, freeCancellationHours: 2147483648 },
+      { ...hotelInput, cancellationFeePercent: null },
+      { ...hotelInput, cancellationFeePercent: -1 },
+      { ...hotelInput, cancellationFeePercent: 101 },
+      { ...hotelInput, cancellationFeePercent: 1.5 },
+      { ...hotelInput, id: 'fcdefdd2-ae2b-4acf-b392-3789959b72ef' },
+      { ...hotelInput, status: HotelStatus.INACTIVE },
+      { ...hotelInput, staffs: [] },
+      { ...hotelInput, roomTypes: [] },
+      { ...hotelInput, reviews: [] },
+    ];
+    for (const input of invalidInputs) {
+      const response: request.Response = await request(server)
+        .post('/hotels')
+        .set('Authorization', `Bearer ${token}`)
+        .send(input)
+        .expect(400);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('message' in body && typeof body.message === 'string');
+    }
+    assert.equal(hotels.length, previousCount);
+  });
+
   void it('allows admins to create managers using RegisterDto and the selected hotel', async (): Promise<void> => {
     assert.ok(currentUser);
     currentUser.role = Role.ADMIN;
@@ -736,7 +2669,289 @@ void describe('Library authentication with optional role authorization (no datab
     assert.equal(savedUsers.length, 0);
   });
 
-  void it('returns only the current user reviews with hotel and reviewer names', async (): Promise<void> => {
+  void it('updates an owned review without changing the author or hotel', async (): Promise<void> => {
+    const review: Review = createReview(
+      'ec0da97c-81b9-489b-a021-a836e2d450f3',
+      userId,
+      'Nội dung cũ',
+    );
+    reviews = [review];
+    await request(server)
+      .patch(`/reviews/${review.id}`)
+      .set('Authorization', `Bearer ${sign({ sub: userId })}`)
+      .send({ comment: 'Nội dung mới', starRate: 4 })
+      .expect(200)
+      .expect('Cập nhật đánh giá thành công');
+    assert.equal(review.comment, 'Nội dung mới');
+    assert.equal(review.starRate, 4);
+    assert.equal(review.userId, userId);
+    assert.equal(review.hotelId, '27ab2c50-c5c6-42cf-928a-140143c0d8f2');
+    assert.equal(reviews.length, 1);
+  });
+
+  void it('rejects unauthenticated edits, missing reviews and another author reviews', async (): Promise<void> => {
+    const review: Review = createReview(
+      'ec0da97c-81b9-489b-a021-a836e2d450f3',
+      'another-user',
+      'Nội dung cũ',
+    );
+    reviews = [review];
+    const input = { comment: 'Nội dung mới', starRate: 4 };
+    await request(server)
+      .patch(`/reviews/${review.id}`)
+      .send(input)
+      .expect(401);
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .patch('/reviews/00000000-0000-4000-8000-000000000001')
+      .set('Authorization', `Bearer ${token}`)
+      .send(input)
+      .expect(404);
+    await request(server)
+      .patch(`/reviews/${review.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(input)
+      .expect(403);
+    assert.equal(review.comment, 'Nội dung cũ');
+    assert.equal(review.starRate, 5);
+  });
+
+  void it('validates review edits using the existing required DTO and rejects protected fields', async (): Promise<void> => {
+    const review: Review = createReview(
+      'ec0da97c-81b9-489b-a021-a836e2d450f3',
+      userId,
+      'Nội dung cũ',
+    );
+    reviews = [review];
+    const token: string = sign({ sub: userId });
+    const input = { comment: 'Nội dung mới', starRate: 4 };
+    await request(server)
+      .patch('/reviews/invalid')
+      .set('Authorization', `Bearer ${token}`)
+      .send(input)
+      .expect(400);
+    const invalidInputs = [
+      {},
+      { comment: input.comment },
+      { starRate: input.starRate },
+      { ...input, comment: '   ' },
+      { ...input, comment: 123 },
+      { ...input, starRate: '4' },
+      { ...input, starRate: 1.5 },
+      { ...input, starRate: 0 },
+      { ...input, starRate: 6 },
+      { ...input, userId: 'another-user' },
+      { ...input, hotelId: 'another-hotel' },
+    ];
+    for (const invalidInput of invalidInputs) {
+      const response: request.Response = await request(server)
+        .patch(`/reviews/${review.id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(invalidInput)
+        .expect(400);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('message' in body && typeof body.message === 'string');
+    }
+    assert.equal(review.comment, 'Nội dung cũ');
+    assert.equal(review.starRate, 5);
+  });
+
+  void it('allows all four active roles to write reviews and edit only their own reviews', async (): Promise<void> => {
+    assert.ok(currentUser);
+    const token: string = sign({ sub: userId });
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    for (const role of [Role.CUSTOMER, Role.STAFF, Role.MANAGER, Role.ADMIN]) {
+      currentUser.role = role;
+      reviews = [];
+      await request(server)
+        .post(`/reviews/hotel/${hotelId}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ comment: 'Bài mới', starRate: 4 })
+        .expect(201);
+      assert.equal(reviews.length, 1);
+      assert.equal(reviews[0].userId, userId);
+      const owned: Review = createReview(
+        'ec0da97c-81b9-489b-a021-a836e2d450f3',
+        userId,
+        'Bài của tôi',
+      );
+      const foreign: Review = createReview(
+        '6646bca9-15c2-4279-b68f-a44016b80de8',
+        'another-user',
+        'Bài của người khác',
+      );
+      reviews = [owned, foreign];
+      await request(server)
+        .patch(`/reviews/${owned.id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ comment: 'Đã sửa', starRate: 3 })
+        .expect(200);
+      assert.equal(owned.comment, 'Đã sửa');
+      await request(server)
+        .patch(`/reviews/${foreign.id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ comment: 'Không được sửa', starRate: 1 })
+        .expect(403);
+      assert.equal(foreign.comment, 'Bài của người khác');
+      const response: request.Response = await request(server)
+        .get('/reviews/me')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const body: unknown = response.body;
+      assert.ok(Array.isArray(body));
+      assert.equal(body.length, 1);
+      assert.ok(!JSON.stringify(body).includes('Bài của người khác'));
+    }
+  });
+
+  void it('creates a review with the hotel from the URL and the author from context', async (): Promise<void> => {
+    reviews = [];
+    await request(server)
+      .post('/reviews/hotel/19b2d2b7-fb63-4b05-a290-25af17a76529')
+      .set('Authorization', `Bearer ${sign({ sub: userId })}`)
+      .send({ comment: 'Phòng sạch', starRate: 5 })
+      .expect(201)
+      .expect('Tạo đánh giá thành công');
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].userId, userId);
+    assert.equal(reviews[0].hotelId, '19b2d2b7-fb63-4b05-a290-25af17a76529');
+    assert.equal(reviews[0].comment, 'Phòng sạch');
+    assert.equal(reviews[0].starRate, 5);
+  });
+
+  void it('requires an active signed-in author and an existing hotel for new reviews', async (): Promise<void> => {
+    reviews = [];
+    const input: { comment: string; starRate: number } = {
+      comment: 'Phòng sạch',
+      starRate: 5,
+    };
+    await request(server)
+      .post('/reviews/hotel/19b2d2b7-fb63-4b05-a290-25af17a76529')
+      .send(input)
+      .expect(401);
+    const token: string = sign({ sub: userId });
+    await request(server)
+      .post('/reviews/hotel/00000000-0000-4000-8000-000000000001')
+      .set('Authorization', `Bearer ${token}`)
+      .send(input)
+      .expect(404);
+    assert.ok(currentUser);
+    currentUser.status = UserStatus.INACTIVE;
+    await request(server)
+      .post('/reviews/hotel/19b2d2b7-fb63-4b05-a290-25af17a76529')
+      .set('Authorization', `Bearer ${token}`)
+      .send(input)
+      .expect(401);
+    assert.equal(reviews.length, 0);
+  });
+
+  void it('validates review input and rejects client supplied identity fields', async (): Promise<void> => {
+    reviews = [];
+    const token: string = sign({ sub: userId });
+    const input = { comment: 'Phòng sạch', starRate: 5 };
+    await request(server)
+      .post('/reviews/hotel/invalid')
+      .set('Authorization', `Bearer ${token}`)
+      .send(input)
+      .expect(400);
+    const invalidInputs = [
+      {},
+      { ...input, comment: '' },
+      { ...input, comment: '   ' },
+      { ...input, comment: 123 },
+      { comment: input.comment },
+      { ...input, starRate: '5' },
+      { ...input, starRate: 1.5 },
+      { ...input, starRate: 0 },
+      { ...input, starRate: 6 },
+      { ...input, userId: 'another-user' },
+      { ...input, hotelId: 'another-hotel' },
+    ];
+    for (const invalidInput of invalidInputs) {
+      const response: request.Response = await request(server)
+        .post('/reviews/hotel/19b2d2b7-fb63-4b05-a290-25af17a76529')
+        .set('Authorization', `Bearer ${token}`)
+        .send(invalidInput)
+        .expect(400);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('message' in body && typeof body.message === 'string');
+    }
+    assert.equal(reviews.length, 0);
+  });
+
+  void it('publicly lists only the selected hotel reviews in pages of 10', async (): Promise<void> => {
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    reviews = [];
+    for (let index: number = 1; index <= 11; index += 1) {
+      const review: Review = createReview(
+        `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+        userId,
+        `Review ${index}`,
+      );
+      review.hotelId = hotelId;
+      reviews.push(review);
+    }
+    reviews.push(
+      createReview(
+        'ffffffff-ffff-4fff-8fff-ffffffffffff',
+        userId,
+        'Other hotel',
+      ),
+    );
+
+    const firstPage: request.Response = await request(server)
+      .get(`/reviews/hotel/${hotelId}`)
+      .expect(200);
+    const firstBody: unknown = firstPage.body;
+    assert.ok(Array.isArray(firstBody));
+    assert.equal(firstBody.length, 10);
+    assert.deepEqual(firstBody[0], {
+      id: '00000000-0000-4000-8000-000000000011',
+      hotelId: hotelId,
+      hotelName: 'The Aurora Hotel',
+      reviewerName: 'Test Customer',
+      comment: 'Review 11',
+      starRate: 5,
+    });
+
+    await request(server)
+      .get(`/reviews/hotel/${hotelId}?page=2`)
+      .expect(200)
+      .expect([
+        {
+          hotelId: hotelId,
+          hotelName: 'The Aurora Hotel',
+          reviewerName: 'Test Customer',
+          comment: 'Review 1',
+          starRate: 5,
+          id: '00000000-0000-4000-8000-000000000001',
+        },
+      ]);
+    await request(server).get(`/reviews/hotel/${hotelId}?page=3`).expect(404);
+  });
+
+  void it('returns 404 for missing hotels and hotels without reviews', async (): Promise<void> => {
+    await request(server)
+      .get('/reviews/hotel/00000000-0000-4000-8000-000000000001')
+      .expect(404);
+    reviews = [];
+    await request(server)
+      .get('/reviews/hotel/19b2d2b7-fb63-4b05-a290-25af17a76529')
+      .expect(404);
+  });
+
+  void it('rejects invalid hotel IDs and page numbers for public reviews', async (): Promise<void> => {
+    await request(server).get('/reviews/hotel/invalid').expect(400);
+    for (const page of ['0', '-1', '1.5', 'abc', '9007199254740991']) {
+      await request(server)
+        .get(`/reviews/hotel/19b2d2b7-fb63-4b05-a290-25af17a76529?page=${page}`)
+        .expect(400);
+    }
+  });
+
+  void it('returns only the current user reviews with review IDs and display names', async (): Promise<void> => {
     await request(server).get('/reviews/me').expect(401);
     const token: string = sign({ sub: userId });
     await request(server)
@@ -745,12 +2960,85 @@ void describe('Library authentication with optional role authorization (no datab
       .expect(200)
       .expect([
         {
+          hotelId: '27ab2c50-c5c6-42cf-928a-140143c0d8f2',
           hotelName: 'The Aurora Hotel',
           reviewerName: 'Test Customer',
           comment: 'Phòng sạch, nhân viên thân thiện',
           starRate: 5,
+          id: '302ea142-a4a8-4edb-945a-52130802e27b',
         },
       ]);
+  });
+
+  void it('paginates only the current user reviews in pages of 10', async (): Promise<void> => {
+    reviews = [
+      createReview(
+        'ffffffff-ffff-4fff-8fff-ffffffffffff',
+        '19b2d2b7-fb63-4b05-a290-25af17a76529',
+        'Other author',
+      ),
+    ];
+    for (let index: number = 1; index <= 11; index += 1) {
+      const review: Review = createReview(
+        `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+        userId,
+        `Review ${index}`,
+      );
+      reviews.push(review);
+    }
+
+    const token: string = sign({ sub: userId });
+    const firstPage: request.Response = await request(server)
+      .get('/reviews/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    const firstBody: unknown = firstPage.body;
+    assert.ok(Array.isArray(firstBody));
+    assert.equal(firstBody.length, 10);
+    for (let index: number = 0; index < firstBody.length; index += 1) {
+      const item: unknown = firstBody[index];
+      assert.ok(typeof item === 'object' && item !== null);
+      assert.ok('id' in item);
+      assert.equal(
+        item.id,
+        `00000000-0000-4000-8000-${String(11 - index).padStart(12, '0')}`,
+      );
+    }
+
+    const secondPage: request.Response = await request(server)
+      .get('/reviews/me?page=2')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    const secondBody: unknown = secondPage.body;
+    assert.ok(Array.isArray(secondBody));
+    assert.equal(secondBody.length, 1);
+    assert.deepEqual(secondBody[0], {
+      id: '00000000-0000-4000-8000-000000000001',
+      hotelId: '27ab2c50-c5c6-42cf-928a-140143c0d8f2',
+      hotelName: 'The Aurora Hotel',
+      reviewerName: 'Test Customer',
+      comment: 'Review 1',
+      starRate: 5,
+    });
+    await request(server)
+      .get('/reviews/me?page=3')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(404);
+  });
+
+  void it('rejects invalid pages on current user booking and review lists', async (): Promise<void> => {
+    const token: string = sign({ sub: userId });
+    for (const endpoint of ['/bookings/me', '/reviews/me']) {
+      for (const page of ['0', '-1', '1.5', 'abc', '9007199254740991']) {
+        const response: request.Response = await request(server)
+          .get(`${endpoint}?page=${page}`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(400);
+        const body: unknown = response.body;
+        assert.ok(typeof body === 'object' && body !== null);
+        assert.ok('message' in body && typeof body.message === 'string');
+      }
+    }
   });
 
   void it('returns 404 when only another user has reviews', async (): Promise<void> => {
@@ -768,8 +3056,524 @@ void describe('Library authentication with optional role authorization (no datab
       .expect(404);
     const body: unknown = response.body;
     assert.ok(typeof body === 'object' && body !== null);
-    assert.ok('message' in body && body.message === 'Bạn chưa có đánh giá nào');
+    assert.ok(
+      'message' in body &&
+        body.message === 'Không có đánh giá nào của bạn ở trang này',
+    );
     assert.ok('path' in body && body.path === '/reviews/me');
+  });
+
+  void describe('Hotel bookings with filters and totals', (): void => {
+    const url: string = '/bookings/hotel';
+    const query = {
+      start: '2020-11-01T00:00:00Z',
+      end: '2020-12-01T00:00:00Z',
+      status: BookingStatus.PENDING,
+    };
+
+    beforeEach((): void => {
+      assert.ok(currentUser);
+      currentUser.role = Role.STAFF;
+      currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+      bookings = [];
+    });
+
+    void it('returns filtered pages and a full total by createdAt with date boundaries and hotel isolation', async (): Promise<void> => {
+      for (let index: number = 0; index < 11; index += 1) {
+        bookings.push(
+          createBooking(
+            'booking-' + index,
+            userId,
+            new Date(Date.UTC(2020, 10, 1, 0, index)).toISOString(),
+          ),
+        );
+      }
+      bookings.push(
+        createBooking('before-start', userId, '2020-10-31T23:59:59.999Z'),
+      );
+      bookings.push(createBooking('at-end', userId, query.end));
+      const otherHotel: Booking = createBooking(
+        'other-hotel',
+        userId,
+        query.start,
+      );
+      otherHotel.room.roomType.hotelId = '00000000-0000-4000-8000-000000000088';
+      bookings.push(otherHotel);
+      const otherStatus: Booking = createBooking(
+        'other-status',
+        userId,
+        query.start,
+      );
+      otherStatus.status = BookingStatus.CANCEL;
+      bookings.push(otherStatus);
+      const token: string = sign({ sub: userId });
+      const response: request.Response = await request(server)
+        .get(url)
+        .set('Authorization', 'Bearer ' + token)
+        .query(query)
+        .expect(200);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('total' in body && body.total === 11);
+      assert.ok('bookings' in body && Array.isArray(body.bookings));
+      assert.equal(body.bookings.length, 10);
+      for (const item of body.bookings) {
+        const booking: unknown = item;
+        assert.ok(typeof booking === 'object' && booking !== null);
+        assert.ok('id' in booking && typeof booking.id === 'string');
+        assert.ok(booking.id.startsWith('booking-'));
+        assert.ok(
+          'status' in booking && booking.status === BookingStatus.PENDING,
+        );
+        assert.ok(
+          'userName' in booking && booking.userName === 'Test Customer',
+        );
+        assert.ok('roomName' in booking && booking.roomName === '101');
+        assert.ok(
+          'roomTypeName' in booking && booking.roomTypeName === 'Aurora Deluxe',
+        );
+        assert.ok(
+          !('user' in booking) &&
+            !('room' in booking) &&
+            !('passwordHash' in booking),
+        );
+      }
+      const first: unknown = body.bookings[0];
+      assert.ok(typeof first === 'object' && first !== null && 'id' in first);
+      assert.equal(first.id, 'booking-10');
+      const secondPage: request.Response = await request(server)
+        .get(url)
+        .set('Authorization', 'Bearer ' + token)
+        .query({ ...query, page: '2' })
+        .expect(200);
+      const secondBody: unknown = secondPage.body;
+      assert.ok(typeof secondBody === 'object' && secondBody !== null);
+      assert.ok('total' in secondBody && secondBody.total === 11);
+      assert.ok('bookings' in secondBody && Array.isArray(secondBody.bookings));
+      assert.equal(secondBody.bookings.length, 1);
+      const oldest: unknown = secondBody.bookings[0];
+      assert.ok(
+        typeof oldest === 'object' && oldest !== null && 'id' in oldest,
+      );
+      assert.equal(oldest.id, 'booking-0');
+      await request(server)
+        .get(url)
+        .set('Authorization', 'Bearer ' + token)
+        .query({ ...query, page: '3' })
+        .expect(200)
+        .expect({ bookings: [], total: 11 });
+    });
+
+    void it('allows all bookings, status-only filters and date-only filters', async (): Promise<void> => {
+      const inside: Booking = createBooking('inside', userId, query.start);
+      const cancelled: Booking = createBooking(
+        'cancelled',
+        userId,
+        query.start,
+      );
+      cancelled.status = BookingStatus.CANCEL;
+      const outside: Booking = createBooking(
+        'outside',
+        userId,
+        '2019-01-01T00:00:00Z',
+      );
+      bookings = [inside, cancelled, outside];
+      const token: string = sign({ sub: userId });
+      const cases = [
+        { filters: {}, total: 3 },
+        { filters: { status: BookingStatus.PENDING }, total: 2 },
+        { filters: { start: query.start, end: query.end }, total: 2 },
+        { filters: query, total: 1 },
+      ];
+      for (const testCase of cases) {
+        const response: request.Response = await request(server)
+          .get(url)
+          .set('Authorization', 'Bearer ' + token)
+          .query(testCase.filters)
+          .expect(200);
+        const body: unknown = response.body;
+        assert.ok(typeof body === 'object' && body !== null);
+        assert.ok('total' in body && body.total === testCase.total);
+        assert.ok('bookings' in body && Array.isArray(body.bookings));
+        assert.equal(body.bookings.length, testCase.total);
+      }
+    });
+
+    void it('filters each current status and returns an empty list when nothing matches', async (): Promise<void> => {
+      for (const status of Object.values(BookingStatus)) {
+        const booking: Booking = createBooking(status, userId, query.start);
+        booking.status = status;
+        booking.cancelledAt = new Date('2099-01-01T00:00:00Z');
+        bookings.push(booking);
+      }
+      const token: string = sign({ sub: userId });
+      for (const status of Object.values(BookingStatus)) {
+        const response: request.Response = await request(server)
+          .get(url)
+          .set('Authorization', 'Bearer ' + token)
+          .query({ ...query, status: status })
+          .expect(200);
+        const body: unknown = response.body;
+        assert.ok(typeof body === 'object' && body !== null);
+        assert.ok('total' in body && body.total === 1);
+        assert.ok('bookings' in body && Array.isArray(body.bookings));
+        assert.equal(body.bookings.length, 1);
+        const booking: unknown = body.bookings[0];
+        assert.ok(typeof booking === 'object' && booking !== null);
+        assert.ok('status' in booking && booking.status === status);
+      }
+      bookings = [];
+      await request(server)
+        .get(url)
+        .set('Authorization', 'Bearer ' + token)
+        .query(query)
+        .expect(200)
+        .expect({ bookings: [], total: 0 });
+    });
+
+    void it('rejects invalid filters and client supplied scope with one validation message', async (): Promise<void> => {
+      const invalidQueries = [
+        { start: query.start },
+        { end: query.end },
+        { ...query, start: ' ' },
+        { ...query, end: '' },
+        { ...query, status: ' ' },
+        { ...query, start: 'invalid' },
+        { ...query, end: 'invalid' },
+        { ...query, start: '2020-02-30T00:00:00Z' },
+        { ...query, start: '2020-11-01T00:00:00' },
+        { ...query, end: '2020-12-01T00:00:00' },
+        { ...query, end: query.start },
+        { ...query, start: query.end, end: query.start },
+        { ...query, status: 'REJECTED' },
+        { ...query, status: ['PENDING', 'CANCEL'] },
+        { ...query, hotelId: '00000000-0000-4000-8000-000000000088' },
+        { ...query, userId: userId },
+        { ...query, page: '0' },
+      ];
+      const token: string = sign({ sub: userId });
+      for (const input of invalidQueries) {
+        const response: request.Response = await request(server)
+          .get(url)
+          .set('Authorization', 'Bearer ' + token)
+          .query(input)
+          .expect(400);
+        const body: unknown = response.body;
+        assert.ok(typeof body === 'object' && body !== null);
+        assert.ok('message' in body && typeof body.message === 'string');
+      }
+    });
+
+    void it('treats timezone offsets as the same creation date range', async (): Promise<void> => {
+      bookings.push(createBooking('start', userId, query.start));
+      const response: request.Response = await request(server)
+        .get(url)
+        .set('Authorization', 'Bearer ' + sign({ sub: userId }))
+        .query({
+          start: '2020-11-01T07:00:00+07:00',
+          end: '2020-12-01T07:00:00+07:00',
+          status: query.status,
+        })
+        .expect(200);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('total' in body && body.total === 1);
+      assert.ok('bookings' in body && Array.isArray(body.bookings));
+      assert.equal(body.bookings.length, 1);
+    });
+
+    void it('removes the separate statistics endpoint', async (): Promise<void> => {
+      await request(server)
+        .get('/bookings/statistics')
+        .set('Authorization', 'Bearer ' + sign({ sub: userId }))
+        .expect(404);
+    });
+  });
+
+  void it('protects hotel booking lists using current staff roles and hotel assignments', async (): Promise<void> => {
+    await request(server).get('/bookings/hotel').expect(401);
+    assert.ok(currentUser);
+    const token: string = sign({ sub: userId, role: Role.STAFF });
+    for (const role of [Role.CUSTOMER, Role.MANAGER, Role.ADMIN]) {
+      currentUser.role = role;
+      currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+      await request(server)
+        .get('/bookings/hotel')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+    }
+    currentUser.role = Role.STAFF;
+    currentUser.hotelId = null;
+    await request(server)
+      .get('/bookings/hotel')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(403);
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    currentUser.status = UserStatus.INACTIVE;
+    await request(server)
+      .get('/bookings/hotel')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(401);
+  });
+
+  void describe('Partial updates', (): void => {
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const roomId: string = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    const hotelUrl: string = `/hotels/${hotelId}/status`;
+    const roomUrl: string = `/rooms/${roomId}/status`;
+    const roomTypeUrl: string = `/room-types/${hotelId}`;
+    let room: Room;
+    let roomType: RoomType;
+
+    beforeEach(async (): Promise<void> => {
+      assert.ok(currentUser);
+      currentUser.role = Role.MANAGER;
+      currentUser.hotelId = hotelId;
+      const selectedRoom: Room | null = await bookingManager
+        .getRepository(Room)
+        .findOne({ where: { id: roomId } });
+      const selectedType: RoomType | null = await bookingManager
+        .getRepository(RoomType)
+        .findOne({ where: { id: hotelId } });
+      assert.ok(selectedRoom);
+      assert.ok(selectedType);
+      room = selectedRoom;
+      roomType = selectedType;
+      roomType.name = 'Original Deluxe';
+      roomTypes.push(roomType);
+      roomRecords.push(room);
+      hotels[0].name = 'Original Hotel';
+      hotels[0].city = 'Original City';
+    });
+
+    void it('partially updates hotel information with null descriptions and zero policy values', async (): Promise<void> => {
+      const token: string = sign({ sub: userId });
+      await request(server)
+        .patch(hotelUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Updated Hotel',
+          description: null,
+          freeCancellationHours: 0,
+          cancellationFeePercent: 0,
+        })
+        .expect(200);
+      assert.equal(hotels[0].name, 'Updated Hotel');
+      assert.equal(hotels[0].description, null);
+      assert.equal(hotels[0].freeCancellationHours, 0);
+      assert.equal(hotels[0].cancellationFeePercent, 0);
+      assert.equal(hotels[0].city, 'Original City');
+      assert.equal(hotels[0].status, HotelStatus.ACTIVE);
+    });
+
+    void it('updates room names and status through the existing endpoint and rejects duplicate names atomically', async (): Promise<void> => {
+      const token: string = sign({ sub: userId });
+      await request(server)
+        .patch(roomUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: ' 202 ', status: RoomStatus.INACTIVE })
+        .expect(200);
+      assert.equal(room.name, '202');
+      assert.equal(room.status, RoomStatus.INACTIVE);
+      assert.equal(room.roomTypeId, roomType.id);
+      const otherRoom: Room = new Room();
+      otherRoom.id = '00000000-0000-4000-8000-000000000088';
+      otherRoom.roomTypeId = roomType.id;
+      otherRoom.name = '303';
+      roomRecords.push(otherRoom);
+      await request(server)
+        .patch(roomUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: '303', status: RoomStatus.ACTIVE })
+        .expect(409);
+      assert.equal(room.name, '202');
+      assert.equal(room.status, RoomStatus.INACTIVE);
+    });
+
+    void it('updates room type activity and prices for new bookings while preserving existing prices', async (): Promise<void> => {
+      const token: string = sign({ sub: userId });
+      const originalPrice: number = bookings[0].totalPrice;
+      await request(server)
+        .patch(roomTypeUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Updated Deluxe',
+          description: null,
+          capacity: 3,
+          pricePerHour: 0,
+          isActive: false,
+        })
+        .expect(200);
+      assert.equal(roomType.name, 'Updated Deluxe');
+      assert.equal(roomType.description, null);
+      assert.equal(roomType.capacity, 3);
+      assert.equal(roomType.pricePerHour, 0);
+      assert.equal(roomType.isActive, false);
+      assert.equal(bookings[0].totalPrice, originalPrice);
+      assert.ok(currentUser);
+      currentUser.role = Role.CUSTOMER;
+      currentUser.hotelId = null;
+      await request(server)
+        .post('/bookings')
+        .set('Authorization', `Bearer ${token}`)
+        .send(bookingInput)
+        .expect(400);
+      currentUser.role = Role.MANAGER;
+      currentUser.hotelId = hotelId;
+      await request(server)
+        .patch(roomTypeUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ pricePerHour: 120000, isActive: true })
+        .expect(200);
+      assert.equal(roomType.capacity, 3);
+      currentUser.role = Role.CUSTOMER;
+      currentUser.hotelId = null;
+      await request(server)
+        .post('/bookings')
+        .set('Authorization', `Bearer ${token}`)
+        .send(bookingInput)
+        .expect(201);
+      assert.equal(bookingWrites[0].totalPrice, 240000);
+      assert.equal(bookings[0].totalPrice, originalPrice);
+    });
+
+    void it('requires an active manager assigned to the room type hotel', async (): Promise<void> => {
+      await request(server)
+        .patch(roomTypeUrl)
+        .send({ isActive: false })
+        .expect(401);
+      const token: string = sign({ sub: userId, role: Role.MANAGER });
+      assert.ok(currentUser);
+      for (const role of [Role.ADMIN, Role.STAFF, Role.CUSTOMER]) {
+        currentUser.role = role;
+        await request(server)
+          .patch(roomTypeUrl)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ isActive: false })
+          .expect(403);
+      }
+      currentUser.role = Role.MANAGER;
+      for (const assignedHotel of [
+        null,
+        '00000000-0000-4000-8000-000000000088',
+      ]) {
+        currentUser.hotelId = assignedHotel;
+        await request(server)
+          .patch(roomTypeUrl)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ isActive: false })
+          .expect(403);
+      }
+      currentUser.hotelId = hotelId;
+      await request(server)
+        .patch('/room-types/invalid')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ isActive: false })
+        .expect(400);
+      await request(server)
+        .patch('/room-types/00000000-0000-4000-8000-000000000099')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ isActive: false })
+        .expect(404);
+      currentUser.status = UserStatus.INACTIVE;
+      await request(server)
+        .patch(roomTypeUrl)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ isActive: false })
+        .expect(401);
+      assert.equal(roomType.isActive, true);
+    });
+
+    void it('validates optional fields and rejects client identity and relation fields without partial writes', async (): Promise<void> => {
+      const cases = [
+        {
+          url: hotelUrl,
+          inputs: [
+            {},
+            { name: null },
+            { name: ' ' },
+            { name: 123 },
+            { name: 'x'.repeat(151) },
+            { description: 123 },
+            { address: null },
+            { city: '' },
+            { phone: 123 },
+            { freeCancellationHours: -1 },
+            { freeCancellationHours: 1.5 },
+            { freeCancellationHours: 2147483648 },
+            { cancellationFeePercent: 101 },
+            { cancellationFeePercent: null },
+            { status: 'CANCEL' },
+            { id: hotelId, name: 'Forged' },
+          ],
+        },
+        {
+          url: roomUrl,
+          inputs: [
+            {},
+            { name: null },
+            { name: ' ' },
+            { name: 123 },
+            { name: 'x'.repeat(51) },
+            { status: null },
+            { status: 1 },
+            { status: 'CANCEL' },
+            { name: 'Forged', roomTypeId: hotelId },
+            { id: roomId, status: 'ACTIVE' },
+          ],
+        },
+        {
+          url: roomTypeUrl,
+          inputs: [
+            {},
+            { name: null },
+            { name: ' ' },
+            { name: 'x'.repeat(101) },
+            { description: 123 },
+            { capacity: 0 },
+            { capacity: '3' },
+            { capacity: 2147483648 },
+            { pricePerHour: -1 },
+            { pricePerHour: '100' },
+            { pricePerHour: 2147483648 },
+            { isActive: null },
+            { isActive: 'false' },
+            { hotelId: hotelId, name: 'Forged' },
+            { rooms: [] },
+          ],
+        },
+      ];
+      const token: string = sign({ sub: userId });
+      for (const testCase of cases) {
+        for (const input of testCase.inputs) {
+          const response: request.Response = await request(server)
+            .patch(testCase.url)
+            .set('Authorization', `Bearer ${token}`)
+            .send(input)
+            .expect(400);
+          const body: unknown = response.body;
+          assert.ok(typeof body === 'object' && body !== null);
+          assert.ok('message' in body && typeof body.message === 'string');
+        }
+      }
+      assert.equal(hotels[0].name, 'Original Hotel');
+      assert.equal(room.name, '101');
+      assert.equal(roomType.name, 'Original Deluxe');
+      assert.equal(roomType.pricePerHour, 100000);
+    });
+  });
+
+  void it('validates pages for the staff hotel booking list', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.STAFF;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    for (const page of ['0', '-1', '1.5', 'abc', '9007199254740991']) {
+      await request(server)
+        .get(`/bookings/hotel?page=${page}`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(400);
+    }
   });
 
   void it('returns only the current user bookings and ignores a client supplied userId', async (): Promise<void> => {
@@ -786,6 +3590,11 @@ void describe('Library authentication with optional role authorization (no datab
       const item: unknown = body[index];
       assert.ok(typeof item === 'object' && item !== null);
       assert.ok('userId' in item && item.userId === userId);
+      assert.ok('userName' in item && item.userName === 'Test Customer');
+      assert.ok('roomName' in item && item.roomName === '101');
+      assert.ok(
+        'roomTypeName' in item && item.roomTypeName === 'Aurora Deluxe',
+      );
       assert.ok(!('user' in item) && !('room' in item));
       assert.ok(!('passwordHash' in item));
     }
@@ -794,6 +3603,142 @@ void describe('Library authentication with optional role authorization (no datab
     assert.ok(
       'createdAt' in first && first.createdAt === '2026-11-25T03:00:00.000Z',
     );
+  });
+
+  void it('paginates only the current user bookings with stable ordering in pages of 10', async (): Promise<void> => {
+    bookings = [
+      createBooking(
+        'ffffffff-ffff-4fff-8fff-ffffffffffff',
+        '19b2d2b7-fb63-4b05-a290-25af17a76529',
+        '2026-11-26T03:00:00Z',
+      ),
+    ];
+    for (let index: number = 1; index <= 11; index += 1) {
+      const booking: Booking = createBooking(
+        `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+        userId,
+        '2026-11-25T03:00:00Z',
+      );
+      bookings.push(booking);
+    }
+
+    const token: string = sign({ sub: userId });
+    const firstPage: request.Response = await request(server)
+      .get('/bookings/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    const firstBody: unknown = firstPage.body;
+    assert.ok(Array.isArray(firstBody));
+    assert.equal(firstBody.length, 10);
+    for (let index: number = 0; index < firstBody.length; index += 1) {
+      const item: unknown = firstBody[index];
+      assert.ok(typeof item === 'object' && item !== null);
+      assert.ok('id' in item);
+      assert.equal(
+        item.id,
+        `00000000-0000-4000-8000-${String(11 - index).padStart(12, '0')}`,
+      );
+      assert.ok('userId' in item && item.userId === userId);
+    }
+
+    const secondPage: request.Response = await request(server)
+      .get('/bookings/me?page=2')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    const secondBody: unknown = secondPage.body;
+    assert.ok(Array.isArray(secondBody));
+    assert.equal(secondBody.length, 1);
+    const last: unknown = secondBody[0];
+    assert.ok(typeof last === 'object' && last !== null);
+    assert.ok(
+      'id' in last && last.id === '00000000-0000-4000-8000-000000000001',
+    );
+    assert.ok('userId' in last && last.userId === userId);
+    await request(server)
+      .get('/bookings/me?page=3')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(404);
+  });
+
+  void it('allows all four roles to read and cancel only their owned bookings with hotel identity', async (): Promise<void> => {
+    assert.ok(currentUser);
+    const token: string = sign({ sub: userId });
+    for (const role of [Role.CUSTOMER, Role.STAFF, Role.MANAGER, Role.ADMIN]) {
+      currentUser.role = role;
+      const owned: Booking = createBooking(
+        'ec0da97c-81b9-489b-a021-a836e2d450f3',
+        userId,
+        '2026-11-25T03:00:00Z',
+      );
+      const foreign: Booking = createBooking(
+        '6646bca9-15c2-4279-b68f-a44016b80de8',
+        'another-user',
+        '2026-11-25T04:00:00Z',
+      );
+      bookings = [owned, foreign];
+      const response: request.Response = await request(server)
+        .get('/bookings/me')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const body: unknown = response.body;
+      assert.ok(Array.isArray(body));
+      assert.equal(body.length, 1);
+      const item: unknown = body[0];
+      assert.ok(typeof item === 'object' && item !== null);
+      assert.ok(
+        'hotelId' in item && item.hotelId === owned.room.roomType.hotelId,
+      );
+      assert.ok('hotelName' in item && item.hotelName === 'Aurora Hotel');
+      await request(server)
+        .patch(`/bookings/${foreign.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      assert.equal(foreign.status, BookingStatus.PENDING);
+      await request(server)
+        .patch(`/bookings/${owned.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      assert.equal(owned.status, BookingStatus.CANCEL);
+    }
+  });
+
+  void it('returns display names when cancelling an owned booking without leaking relations', async (): Promise<void> => {
+    const token: string = sign({ sub: userId });
+    for (const status of [BookingStatus.PENDING, BookingStatus.ACCEPT]) {
+      const booking: Booking = createBooking(
+        'ec0da97c-81b9-489b-a021-a836e2d450f3',
+        userId,
+        '2026-11-25T03:00:00Z',
+      );
+      booking.status = status;
+      bookings = [booking];
+      const response: request.Response = await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null);
+      assert.ok('userName' in body && body.userName === 'Test Customer');
+      assert.ok('roomName' in body && body.roomName === '101');
+      assert.ok(
+        'roomTypeName' in body && body.roomTypeName === 'Aurora Deluxe',
+      );
+      assert.ok('status' in body && body.status === BookingStatus.CANCEL);
+      assert.ok('totalPrice' in body && body.totalPrice === 200000);
+      assert.ok('cancellationFee' in body);
+      assert.ok(
+        'hotelId' in body && body.hotelId === booking.room.roomType.hotelId,
+      );
+      assert.ok('hotelName' in body && body.hotelName === 'Aurora Hotel');
+      if (status === BookingStatus.PENDING) {
+        assert.equal(body.cancellationFee, 0);
+      } else {
+        assert.equal(body.cancellationFee, 60000);
+      }
+      assert.ok(
+        !('user' in body) && !('room' in body) && !('passwordHash' in body),
+      );
+    }
   });
 
   void it('returns 404 if only another user has bookings', async (): Promise<void> => {
@@ -812,7 +3757,10 @@ void describe('Library authentication with optional role authorization (no datab
     const body: unknown = response.body;
     assert.ok(typeof body === 'object' && body !== null);
     assert.ok('statusCode' in body && body.statusCode === 404);
-    assert.ok('message' in body && body.message === 'Bạn chưa có booking nào');
+    assert.ok(
+      'message' in body &&
+        body.message === 'Không có booking nào của bạn ở trang này',
+    );
     assert.ok('path' in body && body.path === '/bookings/me');
   });
 
