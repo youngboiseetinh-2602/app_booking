@@ -1,58 +1,79 @@
 # Backend — Hotel Booking App
 
-Backend NestJS + TypeORM + PostgreSQL của ứng dụng đặt phòng khách sạn.
+Backend NestJS, TypeScript, TypeORM và PostgreSQL của Lá Stay. Có xác thực JWT, phân quyền theo vai trò/phạm vi khách sạn, quản lý tài khoản, khách sạn, loại phòng, phòng, booking và đánh giá.
 
-Tài liệu đầy đủ nằm trong [README tại thư mục gốc](../README.md), gồm:
+Xem [README chính](../README.md) để cài toàn bộ dự án, cấu hình môi trường, tạo database và đăng nhập bằng tài khoản demo đủ bốn vai trò.
 
-- Cấu hình môi trường và cách chạy local.
-- Migration và seed dữ liệu mẫu.
-- Endpoint đã triển khai, body mẫu và cách test bằng Postman.
-- Danh sách API nghiệp vụ cần triển khai và quyền truy cập dự kiến.
-- Validation, response lỗi, kiểm thử và các yêu cầu còn lại của bài tập.
+## Chạy riêng backend
 
-Các lệnh thường dùng khi đang ở thư mục `backend`:
+Các lệnh trong file này chạy tại **thư mục backend**:
 
 ```powershell
 npm.cmd ci
 npm.cmd run start:dev
 ```
 
-Cần cấu hình `.env` và chuẩn bị schema PostgreSQL theo README chính trước khi chạy.
+Trước khi chạy cần có `.env` theo [.env.example](.env.example), PostgreSQL và các migration đã áp dụng. JWT_SECRET phải là khóa ngẫu nhiên ít nhất 32 ký tự.
 
-Kiểm tra mã nguồn:
+API mặc định: http://127.0.0.1:3000. Backend không có tiền tố `/api`; tiền tố này ở frontend được Vite proxy xử lý.
 
-```powershell
-npx.cmd tsc --noEmit
-npm.cmd test -- --runInBand
-npm.cmd run test:auth
-npm.cmd run build
-```
+## Các lệnh
 
-Base URL mặc định là `http://localhost:3000`. Hiện có:
+| Lệnh | Công dụng |
+| --- | --- |
+| `npm.cmd run start:dev` | Chạy và nạp lại khi sửa code |
+| `npm.cmd run start:debug` | Chạy ở chế độ debug |
+| `npm.cmd run build` | Biên dịch và kiểm tra TypeScript |
+| `npm.cmd run start:prod` | Chạy bản build |
+| `npm.cmd run lint` | ESLint, có tự sửa lỗi |
+| `npm.cmd run format` | Định dạng mã bằng Prettier |
+| `npm.cmd test -- --runInBand` | Chạy Jest tuần tự |
+| `npm.cmd run test:auth` | Kiểm thử HTTP, JWT, phân quyền và API nghiệp vụ |
+| `npm.cmd run test:watch` | Chạy Jest khi mã thay đổi |
+| `npm.cmd run test:cov -- --runInBand` | Chạy Jest và xuất coverage |
+| `npm.cmd run migration:show` | Xem migration |
+| `npm.cmd run migration:run` | Áp dụng migration chưa chạy |
+| `npm.cmd run migration:generate -- src/database/migrations/TenMigration` | Sinh migration từ Entity và database |
+| `npm.cmd run migration:revert` | Hoàn tác migration gần nhất, có thể mất dữ liệu |
+| `npm.cmd run db:setup` | Chạy migration rồi seed dữ liệu và bốn tài khoản demo |
+| `npm.cmd run seed` | Thêm dữ liệu Hotel, RoomType, Room và User demo còn thiếu |
 
-| Method | Endpoint          | Truy cập     |
-| ------ | ----------------- | ------------ |
-| GET    | `/`               | Public       |
-| POST   | `/users/register` | Public       |
-| POST   | `/auth/login`     | Public       |
-| GET    | `/users/me`       | Bearer token |
-| PATCH  | `/users/me` | Bearer token |
-| GET    | `/users/staff?page=1` | MANAGER có khách sạn, chỉ STAFF trong khách sạn phụ trách |
-| GET    | `/users?page=1` | ADMIN, tất cả tài khoản; lọc tùy chọn role/status/hotelId |
-| PATCH  | `/users/:userId/status` | ADMIN, tài khoản thuộc mọi vai trò/khách sạn |
-| PATCH  | `/users/staff/:userId/status` | MANAGER có khách sạn, chỉ STAFF của khách sạn phụ trách |
-| POST   | `/bookings` | CUSTOMER |
-| GET    | `/bookings/me` | Bearer token |
-| PATCH  | `/bookings/:id/status` | STAFF thuộc khách sạn của booking |
-| PATCH  | `/bookings/:id/cancel` | Chủ booking |
-| GET    | `/bookings/:id/cancellation-quote` | Chủ booking, xem chính sách và phí hủy dự kiến |
+Backend không tự chạy migration hoặc đồng bộ schema khi khởi động. `db:setup` chỉ seed khi migration thành công. Seed không tạo booking hoặc đánh giá.
 
-Người dùng mới xác nhận kiểm thử bằng Postman cho đăng ký, đăng nhập, lấy hồ sơ và cập nhật hồ sơ cá nhân. Các method booking chưa được xác nhận. Chi tiết input, phí hủy và các endpoint còn dự kiến nằm trong README chính.
+Sau khi seed trên database mới có `admin_demo`, `customer_demo`, `manager_demo`, `staff_demo`, mật khẩu mặc định `Demo@123456`. STAFF/MANAGER cùng thuộc The Aurora Hotel tại Hà Nội; ADMIN/CUSTOMER không gắn khách sạn. Có thể cấu hình `SEED_USER_PASSWORD` trong `.env` cho tài khoản tạo mới. Tài khoản đã có giữ nguyên mật khẩu, hồ sơ và trạng thái; xung đột vai trò/khách sạn/email sẽ báo lỗi để transaction rollback. Seed dữ liệu demo bị chặn khi `NODE_ENV=production`. Xem [bảng tài khoản demo](../README.md#6-đăng-nhập-bằng-tài-khoản-demo).
 
-Hủy booking dùng `Hotel.freeCancellationHours` và `Hotel.cancellationFeePercent` hiện tại của đúng khách sạn. PENDING miễn phí; ACCEPT miễn phí đến `startTime - freeCancellationHours` (bao gồm đúng mốc), sau đó tính phần trăm trên `totalPrice` đã lưu và làm tròn số nguyên. Quote lấy giờ server, không ghi dữ liệu; PATCH hủy tính lại trong transaction có khóa booking/chính sách. Frontend gửi `expectedCancellationFee` từ quote; phí thay đổi trả 409, không hủy và không tự xác nhận mức mới. Chính sách thay đổi không sửa phí của đơn đã hủy. Chi tiết và ví dụ trong [hướng dẫn booking](../README.md#booking--hướng-dẫn-kiểm-thử-bằng-postman). Chưa nghiệm thu bằng Postman/database thật; không có luồng thu tiền hoặc hoàn tiền trong chức năng này.
+## API và nghiệp vụ
 
-Hai API danh sách tài khoản trả `{ users, total }`, phân trang cố định 10 tài khoản/trang, thứ tự `username ASC, id ASC`. Mặc định trang 1; trang rỗng trả `200` với mảng rỗng và tổng phù hợp. MANAGER chỉ gửi `page`, backend tự lấy `hotelId` từ tài khoản. ADMIN có thể lọc `role`, `status`, `hotelId` (kết hợp AND). DTO trả về không chứa mật khẩu/hash hoặc relation. Các API mới chưa được xác nhận kiểm thử bằng Postman; xem ví dụ và quy tắc trong [README chính](../README.md#danh-sách-nhân-viên-và-tài-khoản--hướng-dẫn-kiểm-thử-bằng-postman).
+- [Danh sách API và quyền truy cập](../README.md#api-chính).
+- [Tài khoản, danh sách nhân viên và bật/tắt trạng thái](../README.md#tài-khoản).
+- [Đặt phòng và chính sách phí hủy](../README.md#nghiệp-vụ-đặt-phòng).
 
-Kiểm tra ngày 02/12/2026 cho hai API danh sách: TypeScript (`tsc --noEmit`), ESLint trên các file thay đổi và build đạt; **58/58 ca users service/controller** và **116/116 ca tích hợp API/xác thực** đạt. Bao gồm phân trang/tổng số, trang rỗng, bộ lọc ADMIN, quyền MANAGER/ADMIN, nhân viên khác khách sạn, query giả mạo phạm vi, token có role/hotelId cũ, tài khoản không hoạt động và response không lộ mật khẩu/hash. Kiểm thử dùng repository mô phỏng, không thay thế nghiệm thu với database thật; không chạy migration hoặc seed trong lần này.
+CUSTOMER, STAFF, MANAGER và ADMIN đang đăng nhập/hoạt động đều có thể tạo booking cá nhân. Chủ booking lấy từ AuthenticationContext. Quyền xử lý booking khách sạn vẫn thuộc STAFF được phân công; quyền quản lý khách sạn/phòng/nhân viên được kiểm tra riêng.
 
-Đổi trạng thái tài khoản nhận body chỉ có `status: ACTIVE | INACTIVE`. Hai method public `updateUserStatusByAdmin` và `updateStaffStatus` xử lý quyền riêng; method private `updateUserStatus` dùng chung phần kiểm tra trạng thái và cập nhật. MANAGER bị giới hạn STAFF và khách sạn trong chính điều kiện UPDATE. Tài khoản INACTIVE bị chặn đăng nhập và sử dụng token cũ ở request tiếp theo. API mới chưa được xác nhận bằng Postman/database thật; xem [hướng dẫn kiểm thử trạng thái tài khoản](../README.md#trạng-thái-tài-khoản--hướng-dẫn-kiểm-thử-bằng-postman).
+JWT có hạn 30 phút, chưa có refresh token. Đúng mật khẩu nhưng tài khoản bị khóa trả `403 — Tài khoản đã bị khóa`; sai thông tin đăng nhập trả 401. Tài khoản bị khóa không dùng được token cũ để gọi API bảo vệ.
+
+Danh sách tài khoản trả `{ users, total }`, cố định 10 người/trang và sắp theo username, ID. ADMIN lọc role/status/hotelId theo AND; MANAGER chỉ xem STAFF của khách sạn mình. Response không chứa mật khẩu/hash.
+
+Phí hủy dùng chính sách hiện tại của khách sạn và thời gian server; chỉ ghi nhận phí, chưa thu/hoàn tiền. Backend kiểm tra lại mức phí khi hủy; phí khác mức khách đã xác nhận trả 409.
+
+Tra phòng trống dùng `roomsRepository.find` với điều kiện SQL `NOT EXISTS` có tham số để database trả các phòng ACTIVE thuộc đúng loại phòng, không có booking PENDING/ACCEPT giao thời gian. Không tải booking về backend hoặc gọi truy vấn lịch theo từng phòng. Sau hai truy vấn kiểm tra loại phòng/khách sạn, chỉ có một SELECT danh sách; điều kiện trùng vẫn là `booking.startTime < endTime` và `booking.endTime > startTime`, cho phép hai khoảng liền kề. Luồng tạo booking vẫn dùng khóa phòng và `exists` trong transaction để kiểm tra lại trước khi ghi.
+
+Migration `AddBookingOverlapIndexes1795592558770` thêm `idx_bookings_overlap` trên `(roomId, status, startTime, endTime)` và `idx_rooms_type_status` trên `(roomTypeId, status)`; Entity có cùng khai báo index. Chạy `npm.cmd run migration:run` từ `backend` để áp dụng lên database hiện có, không cần seed. Migration có `down` chỉ xóa hai index này. Kiểm thử kiểm tra SQL PostgreSQL được TypeORM sinh ra và các tình huống nghiệp vụ bằng repository mô phỏng; chưa đo tốc độ bằng `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL thật.
+
+Booking PENDING/ACCEPT đã qua giờ trả phòng (`endTime < CURRENT_TIMESTAMP`) tự chuyển sang EXPIRED. `BookingExpirationService` là provider chạy cùng backend: quét ngay khi khởi động và mỗi 60 giây, không thêm endpoint, dependency hoặc migration. Một UPDATE chỉ thay đổi status, có điều kiện trạng thái và thời gian ngay tại database; CANCEL/EXPIRED và booking chưa quá endTime được giữ nguyên. Không tạo phí hủy, không sửa cancelledAt/tổng tiền. Lỗi được ghi log và thử lại ở lượt sau; không chạy chồng lượt quét trong cùng tiến trình, cập nhật có điều kiện cho phép nhiều instance cùng chạy. Khi dừng backend, timer được xóa và chờ truy vấn đang thực hiện kết thúc.
+
+Mốc hết hạn là sau endTime, không phải startTime: quá giờ nhận phòng nhưng chưa qua giờ trả phòng vẫn chưa tự hết hạn. Trước lượt quét kế tiếp, các luồng duyệt/từ chối, lấy quote và hủy từ chối booking quá endTime bằng 409; chỉ tác vụ nền chuyển trạng thái EXPIRED. Backend tắt thì tác vụ dừng, lần khởi động sau quét bù. Thời gian ghi nhận trạng thái có thể chậm một lượt quét, lâu hơn khi database lỗi hoặc truy vấn bị chờ khóa. Không tự thu/hoàn tiền và không đẩy trạng thái realtime lên giao diện.
+
+## Kiểm thử
+
+### Thống kê booking chỉ xem
+
+`GET /reports/bookings` yêu cầu Bearer token. ADMIN phải gửi `hotelId`; MANAGER mặc định dùng khách sạn trong phiên đăng nhập và không được gửi ID khách sạn khác. CUSTOMER/STAFF không có quyền truy cập. API này không thêm quyền duyệt, từ chối hoặc hủy booking của người khác cho ADMIN/MANAGER.
+
+Query hỗ trợ `hotelId`, `page`, `status`, `start`, `end`. Khoảng thời gian theo `createdAt`, gồm start và không gồm end; cần gửi cả hai mốc ISO 8601 có múi giờ. Mặc định xem toàn thời gian. Phản hồi gồm `hotelId`, `summary: { total, pending, accepted, cancelled, expired }`, `bookings` và `total`. Summary thống kê toàn khoảng thời gian của khách sạn, không phụ thuộc trang hay bộ lọc status; `total` và danh sách áp dụng thêm status, tối đa 10 booking mỗi trang. CANCEL gộp đơn khách hủy và đơn STAFF từ chối. Không coi tổng tiền booking là doanh thu đã thu.
+
+### Phạm vi xác minh
+
+`test:auth` dùng JWT thật và repository mô phỏng, không kết nối PostgreSQL. Các test service dùng mock theo từng nghiệp vụ. Kiểm thử tự động không thay thế nghiệm thu bằng Postman/database thật; không tự chạy migration hoặc seed để kiểm thử.
+
+Người dùng đã xác nhận Postman cho đăng ký, đăng nhập và xem/sửa hồ sơ. Các thao tác ghi nghiệp vụ khác còn cần nghiệm thu trên môi trường thật. Bộ `test:e2e` từ scaffold vẫn có trong package.json nhưng chưa được dùng để xác nhận các luồng nghiệp vụ đầy đủ.

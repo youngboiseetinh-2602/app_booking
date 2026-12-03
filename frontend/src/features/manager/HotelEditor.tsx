@@ -7,8 +7,8 @@ import type { HotelUpdate } from './api';
 import { ConfirmChange } from './ConfirmChange';
 import { useManagerMutation } from './useManagerMutation';
 
-interface Fields { name: string; address: string; city: string; phone: string; description: string; status: 'ACTIVE' | 'INACTIVE'; freeCancellationHours: string; cancellationFeePercent: string }
-type Errors = Partial<Record<keyof Fields, string>>;
+import { validateHotelFields } from './hotel-fields';
+import type { HotelFields as Fields, HotelFieldErrors as Errors } from './hotel-fields';
 
 export function HotelEditor({ hotel, token, saved, cancel }: { hotel: Hotel; token: string; saved: (message: string) => void; cancel: () => void }) {
   const id = useId();
@@ -40,17 +40,7 @@ export function HotelEditor({ hotel, token, saved, cancel }: { hotel: Hotel; tok
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     if (!changed || mutation.busy || pending) return;
-    const validation: Errors = {};
-    if (!fields.name.trim()) validation.name = 'Vui lòng nhập tên khách sạn.';
-    else if (fields.name.trim().length > 150) validation.name = 'Tên khách sạn tối đa 150 ký tự.';
-    if (!fields.address.trim()) validation.address = 'Vui lòng nhập địa chỉ.';
-    else if (fields.address.trim().length > 255) validation.address = 'Địa chỉ tối đa 255 ký tự.';
-    if (!fields.city.trim()) validation.city = 'Vui lòng nhập thành phố.';
-    else if (fields.city.trim().length > 100) validation.city = 'Thành phố tối đa 100 ký tự.';
-    if (!fields.phone.trim()) validation.phone = 'Vui lòng nhập số điện thoại.';
-    else if (fields.phone.trim().length > 15) validation.phone = 'Số điện thoại tối đa 15 ký tự.';
-    if (!fields.freeCancellationHours.trim() || !Number.isSafeInteger(Number(fields.freeCancellationHours)) || Number(fields.freeCancellationHours) < 0 || Number(fields.freeCancellationHours) > 2_147_483_647) validation.freeCancellationHours = 'Số giờ phải là số nguyên từ 0 đến 2147483647.';
-    if (!fields.cancellationFeePercent.trim() || !Number.isSafeInteger(Number(fields.cancellationFeePercent)) || Number(fields.cancellationFeePercent) < 0 || Number(fields.cancellationFeePercent) > 100) validation.cancellationFeePercent = 'Phần trăm phí hủy phải là số nguyên từ 0 đến 100.';
+    const validation = validateHotelFields(fields);
     setErrors(validation);
     const first = Object.keys(validation)[0];
     if (first) { form.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus(); return; }

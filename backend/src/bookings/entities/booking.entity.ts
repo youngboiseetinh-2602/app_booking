@@ -3,6 +3,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -12,6 +13,7 @@ import { Room } from '../../rooms/entities/room.entity';
 import { User } from '../../users/entities/user.entity';
 
 @Entity('bookings')
+@Index('idx_bookings_overlap', ['roomId', 'status', 'startTime', 'endTime'])
 @Check('CHK_bookings_guest_count', '"guestCount" > 0')
 @Check('CHK_bookings_time_range', '"endTime" > "startTime"')
 @Check('CHK_bookings_total_price', '"totalPrice" >= 0')

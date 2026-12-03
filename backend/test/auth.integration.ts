@@ -49,6 +49,7 @@ import { Hotel } from '../src/hotels/entities/hotel.entity';
 import { HotelsModule } from '../src/hotels/hotels.module';
 import { RoomTypesModule } from '../src/room-types/room-types.module';
 import { RoomsModule } from '../src/rooms/rooms.module';
+import { ReportsModule } from '../src/reports/reports.module';
 import { Room } from '../src/rooms/entities/room.entity';
 import { RoomType } from '../src/room-types/entities/room-type.entity';
 import { RoomStatus } from '../src/common/enums/room-status.enum';
@@ -110,7 +111,7 @@ void describe('Library authentication with optional role authorization (no datab
   let fixture: User;
   let currentUser: User | null;
   let lookups: number;
-  let bookings: Booking[];
+  let bookings: Booking[] = [];
   let reviews: Review[];
   let hotels: Hotel[];
   let roomTypes: RoomType[];
@@ -151,8 +152,8 @@ void describe('Library authentication with optional role authorization (no datab
     booking.userId = ownerId;
     booking.roomId = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
     booking.guestCount = 2;
-    booking.startTime = new Date('2026-12-01T03:00:00.000Z');
-    booking.endTime = new Date('2026-12-01T05:00:00.000Z');
+    booking.startTime = new Date('2099-12-01T03:00:00.000Z');
+    booking.endTime = new Date('2099-12-01T05:00:00.000Z');
     booking.totalPrice = 200000;
     booking.status = BookingStatus.PENDING;
     booking.cancellationFee = 0;
@@ -215,6 +216,7 @@ void describe('Library authentication with optional role authorization (no datab
         HotelsModule,
         RoomTypesModule,
         RoomsModule,
+        ReportsModule,
       ],
       providers: [
         AuthorizationTestPolicy,
@@ -288,6 +290,33 @@ void describe('Library authentication with optional role authorization (no datab
       })
       .overrideProvider(getRepositoryToken(Booking))
       .useValue({
+        update: (
+          where: {
+            status: FindOperator<BookingStatus>;
+            endTime: FindOperator<Date>;
+          },
+          data: { status: BookingStatus },
+        ): Promise<UpdateResult> => {
+          assert.deepEqual(where.status.value, [
+            BookingStatus.PENDING,
+            BookingStatus.ACCEPT,
+          ]);
+          assert.equal(where.endTime.type, 'raw');
+          assert.equal(data.status, BookingStatus.EXPIRED);
+          const now: number = Date.now();
+          let affected: number = 0;
+          for (const booking of bookings) {
+            if (
+              (booking.status === BookingStatus.PENDING ||
+                booking.status === BookingStatus.ACCEPT) &&
+              booking.endTime.getTime() < now
+            ) {
+              booking.status = data.status;
+              affected++;
+            }
+          }
+          return Promise.resolve({ affected, raw: [], generatedMaps: [] });
+        },
         manager: {
           transaction: async (
             isolation: string,
@@ -421,8 +450,35 @@ void describe('Library authentication with optional role authorization (no datab
         find: (options: {
           skip?: number;
           take?: number;
-          where?: { roomTypeId: string; status?: RoomStatus };
+          where?: {
+            roomTypeId: string;
+            status?: RoomStatus;
+            id?: FindOperator<string>;
+          };
         }): Promise<Room[]> => {
+          let overlapStart: Date | null = null;
+          let overlapEnd: Date | null = null;
+          if (options.where !== undefined && options.where.id !== undefined) {
+            const filter: FindOperator<string> = options.where.id;
+            assert.equal(filter.type, 'raw');
+            const parameters: unknown = filter.objectLiteralParameters;
+            assert.ok(typeof parameters === 'object' && parameters !== null);
+            assert.ok(
+              'overlapStart' in parameters &&
+                parameters.overlapStart instanceof Date,
+            );
+            assert.ok(
+              'overlapEnd' in parameters &&
+                parameters.overlapEnd instanceof Date,
+            );
+            assert.ok('overlapStatuses' in parameters);
+            assert.deepEqual(parameters.overlapStatuses, [
+              BookingStatus.PENDING,
+              BookingStatus.ACCEPT,
+            ]);
+            overlapStart = parameters.overlapStart;
+            overlapEnd = parameters.overlapEnd;
+          }
           const sortedRooms: Room[] = [];
           for (const room of roomRecords) {
             if (
@@ -431,6 +487,24 @@ void describe('Library authentication with optional role authorization (no datab
                 (options.where.status === undefined ||
                   room.status === options.where.status))
             ) {
+              let occupied: boolean = false;
+              if (overlapStart !== null && overlapEnd !== null) {
+                for (const booking of bookings) {
+                  if (
+                    booking.roomId === room.id &&
+                    (booking.status === BookingStatus.PENDING ||
+                      booking.status === BookingStatus.ACCEPT) &&
+                    booking.startTime.getTime() < overlapEnd.getTime() &&
+                    booking.endTime.getTime() > overlapStart.getTime()
+                  ) {
+                    occupied = true;
+                    break;
+                  }
+                }
+              }
+              if (occupied) {
+                continue;
+              }
               sortedRooms.push(room);
             }
           }
@@ -993,6 +1067,7 @@ void describe('Library authentication with optional role authorization (no datab
     };
 
     beforeEach((): void => {
+      bookings = [];
       const room: Room = new Room();
       room.id = bookingInput.roomId;
       room.roomTypeId = roomTypeId;
@@ -1023,9 +1098,106 @@ void describe('Library authentication with optional role authorization (no datab
     });
 
     void it('returns an empty list for occupied rooms', async (): Promise<void> => {
-      bookingManager.getRepository(Booking).exists = (): Promise<boolean> =>
-        Promise.resolve(true);
+      const occupied: Booking = createBooking(
+        userId,
+        userId,
+        new Date().toISOString(),
+      );
+      bookings = [occupied];
       await request(server).get(url).query(times).expect(200).expect([]);
+      assert.equal(bookingWrites.length, 0);
+    });
+
+    void it('blocks only pending and accepted bookings and includes rooms with no bookings', async (): Promise<void> => {
+      for (const status of Object.values(BookingStatus)) {
+        const booking: Booking = createBooking(
+          userId,
+          userId,
+          new Date().toISOString(),
+        );
+        booking.status = status;
+        bookings = [booking];
+        const response: request.Response = await request(server)
+          .get(url)
+          .query(times)
+          .expect(200);
+        const body: unknown = response.body;
+        assert.ok(Array.isArray(body));
+        const blocked: boolean =
+          status === BookingStatus.PENDING || status === BookingStatus.ACCEPT;
+        assert.equal(body.length, blocked ? 0 : 1);
+      }
+      bookings = [];
+      const response: request.Response = await request(server)
+        .get(url)
+        .query(times)
+        .expect(200);
+      const body: unknown = response.body;
+      assert.ok(Array.isArray(body));
+      assert.equal(body.length, 1);
+    });
+
+    void it('detects every overlap shape but permits adjacent and disjoint time ranges', async (): Promise<void> => {
+      const cases = [
+        { start: '03:00', end: '05:00', blocked: true },
+        { start: '03:30', end: '04:00', blocked: true },
+        { start: '02:00', end: '06:00', blocked: true },
+        { start: '02:00', end: '04:00', blocked: true },
+        { start: '04:00', end: '06:00', blocked: true },
+        { start: '01:00', end: '03:00', blocked: false },
+        { start: '05:00', end: '06:00', blocked: false },
+        { start: '01:00', end: '02:00', blocked: false },
+        { start: '06:00', end: '07:00', blocked: false },
+      ];
+      for (const entry of cases) {
+        const booking: Booking = createBooking(
+          userId,
+          userId,
+          new Date().toISOString(),
+        );
+        booking.startTime = new Date(`2099-12-01T${entry.start}:00Z`);
+        booking.endTime = new Date(`2099-12-01T${entry.end}:00Z`);
+        bookings = [booking];
+        const response: request.Response = await request(server)
+          .get(url)
+          .query(times)
+          .expect(200);
+        const body: unknown = response.body;
+        assert.ok(Array.isArray(body));
+        assert.equal(
+          body.length,
+          entry.blocked ? 0 : 1,
+          `${entry.start}-${entry.end}`,
+        );
+      }
+    });
+
+    void it('ignores other rooms bookings and excludes inactive rooms or rooms of another type', async (): Promise<void> => {
+      const foreignBooking: Booking = createBooking(
+        userId,
+        userId,
+        new Date().toISOString(),
+      );
+      foreignBooking.roomId = '00000000-0000-4000-8000-000000000099';
+      bookings = [foreignBooking];
+      const inactive: Room = new Room();
+      inactive.id = '00000000-0000-4000-8000-000000000098';
+      inactive.roomTypeId = roomTypeId;
+      inactive.name = 'Inactive';
+      inactive.status = RoomStatus.INACTIVE;
+      roomRecords.push(inactive);
+      const response: request.Response = await request(server)
+        .get(url)
+        .query(times)
+        .expect(200);
+      assert.deepEqual(response.body, [
+        {
+          id: bookingInput.roomId,
+          roomTypeId,
+          name: '101',
+          status: RoomStatus.ACTIVE,
+        },
+      ]);
       assert.equal(bookingWrites.length, 0);
     });
 
@@ -1103,6 +1275,49 @@ void describe('Library authentication with optional role authorization (no datab
       .send({ status: BookingStatus.CANCEL })
       .expect(409);
     assert.equal(bookingWrites.length, 2);
+  });
+
+  void it('blocks overdue staff decisions while waiting for the background expiration sweep', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.STAFF;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    const booking: Booking = bookings[0];
+    booking.startTime = new Date(Date.now() - 3600000);
+    booking.endTime = new Date(Date.now() - 1000);
+    for (const status of [BookingStatus.ACCEPT, BookingStatus.CANCEL]) {
+      await request(server)
+        .patch(`/bookings/${booking.id}/status`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status })
+        .expect(409);
+    }
+    assert.equal(booking.status, BookingStatus.PENDING);
+    assert.equal(booking.cancelledAt, null);
+    assert.equal(bookingWrites.length, 0);
+  });
+
+  void it('blocks overdue personal cancellation and quotes without charging a fee', async (): Promise<void> => {
+    const token: string = sign({ sub: userId });
+    const booking: Booking = bookings[0];
+    booking.startTime = new Date(Date.now() - 3600000);
+    booking.endTime = new Date(Date.now() - 1000);
+    for (const status of [BookingStatus.PENDING, BookingStatus.ACCEPT]) {
+      booking.status = status;
+      await request(server)
+        .get(`/bookings/${booking.id}/cancellation-quote`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(409);
+      await request(server)
+        .patch(`/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ expectedCancellationFee: 0 })
+        .expect(409);
+      assert.equal(booking.status, status);
+      assert.equal(booking.cancellationFee, 0);
+      assert.equal(booking.cancelledAt, null);
+    }
+    assert.equal(bookingWrites.length, 0);
   });
 
   void it('restricts status changes to active staff in the booking hotel', async (): Promise<void> => {
@@ -1216,11 +1431,14 @@ void describe('Library authentication with optional role authorization (no datab
     assert.equal(bookingWrites[0].status, BookingStatus.PENDING);
   });
 
-  void it('restricts booking creation to active customers using current roles', async (): Promise<void> => {
-    await request(server).post('/bookings').send(bookingInput).expect(401);
-    assert.ok(currentUser);
-    for (const role of [Role.ADMIN, Role.MANAGER, Role.STAFF]) {
+  for (const role of [Role.CUSTOMER, Role.STAFF, Role.MANAGER, Role.ADMIN]) {
+    void it(`allows active ${role} to create a personal pending booking at any hotel`, async (): Promise<void> => {
+      assert.ok(currentUser);
       currentUser.role = role;
+      currentUser.hotelId = null;
+      if (role === Role.STAFF || role === Role.MANAGER) {
+        currentUser.hotelId = '00000000-0000-4000-8000-000000000099';
+      }
       await request(server)
         .post('/bookings')
         .set(
@@ -1228,10 +1446,31 @@ void describe('Library authentication with optional role authorization (no datab
           `Bearer ${sign({ sub: userId, role: Role.CUSTOMER })}`,
         )
         .send(bookingInput)
-        .expect(403);
+        .expect(201);
+      assert.equal(bookingWrites.length, 1);
+      assert.equal(bookingWrites[0].userId, userId);
+      assert.equal(bookingWrites[0].roomId, bookingInput.roomId);
+      assert.equal(bookingWrites[0].totalPrice, 200000);
+      assert.equal(bookingWrites[0].status, BookingStatus.PENDING);
+    });
+  }
+
+  void it('requires authentication and an active account of every role for booking creation', async (): Promise<void> => {
+    await request(server).post('/bookings').send(bookingInput).expect(401);
+    assert.ok(currentUser);
+    for (const role of [Role.CUSTOMER, Role.STAFF, Role.MANAGER, Role.ADMIN]) {
+      currentUser.role = role;
+      currentUser.status = UserStatus.INACTIVE;
+      await request(server)
+        .post('/bookings')
+        .set(
+          'Authorization',
+          `Bearer ${sign({ sub: userId, role: Role.CUSTOMER })}`,
+        )
+        .send(bookingInput)
+        .expect(401);
     }
-    currentUser.role = Role.CUSTOMER;
-    currentUser.status = UserStatus.INACTIVE;
+    currentUser = null;
     await request(server)
       .post('/bookings')
       .set('Authorization', `Bearer ${sign({ sub: userId })}`)
@@ -3130,7 +3369,7 @@ void describe('Library authentication with optional role authorization (no datab
       await request(server)
         .post('/auth/login')
         .send({ username: target.username, password })
-        .expect(401);
+        .expect(403);
       assert.equal(userStatusWrites, 1);
     });
   });
@@ -3976,6 +4215,56 @@ void describe('Library authentication with optional role authorization (no datab
     });
   });
 
+  void it('protects booking reports using current roles and manager hotel scope', async (): Promise<void> => {
+    const hotelId: string = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const otherHotelId: string = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    const url: string = '/reports/bookings';
+    await request(server).get(url).expect(401);
+    assert.ok(currentUser);
+    const token: string = sign({ sub: userId, role: Role.ADMIN });
+    for (const role of [Role.CUSTOMER, Role.STAFF]) {
+      currentUser.role = role;
+      currentUser.hotelId = hotelId;
+      await request(server)
+        .get(url)
+        .query({ hotelId })
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+    }
+    currentUser.role = Role.ADMIN;
+    await request(server)
+      .get(url)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(400);
+    await request(server)
+      .get(url)
+      .query({ hotelId: 'invalid' })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(400);
+    await request(server)
+      .get(url)
+      .query({ hotelId, status: 'INVALID' })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(400);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = hotelId;
+    await request(server)
+      .get(url)
+      .query({ hotelId: otherHotelId })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(403);
+    currentUser.hotelId = null;
+    await request(server)
+      .get(url)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(403);
+    currentUser.status = UserStatus.INACTIVE;
+    await request(server)
+      .get(url)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(401);
+  });
+
   void it('protects hotel booking lists using current staff roles and hotel assignments', async (): Promise<void> => {
     await request(server).get('/bookings/hotel').expect(401);
     assert.ok(currentUser);
@@ -4400,7 +4689,8 @@ void describe('Library authentication with optional role authorization (no datab
       );
       booking.status = status;
       booking.startTime = new Date(Date.now() + hoursUntilStart * 3600000);
-      booking.endTime = new Date(booking.startTime.getTime() + 3600000);
+      // Ca hủy sau giờ nhận phòng vẫn phải còn trước giờ trả phòng.
+      booking.endTime = new Date(booking.startTime.getTime() + 7200000);
       bookings = [booking];
       return booking;
     }
@@ -4889,21 +5179,54 @@ void describe('Library authentication with optional role authorization (no datab
     );
   });
 
-  void it('rejects wrong credentials, missing accounts and inactive accounts', async (): Promise<void> => {
-    await request(server)
-      .post('/auth/login')
-      .send({ username: fixture.username, password: 'wrong-password' })
-      .expect(401);
-    await request(server)
-      .post('/auth/login')
-      .send({ username: 'missing', password })
-      .expect(401);
+  void it('returns the same credentials error for incorrect passwords and missing accounts', async (): Promise<void> => {
+    for (const credentials of [
+      { username: fixture.username, password: 'wrong-password' },
+      { username: 'missing', password },
+    ]) {
+      const response: request.Response = await request(server)
+        .post('/auth/login')
+        .send(credentials)
+        .expect(401);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null && 'message' in body);
+      assert.equal(body.message, 'Tên đăng nhập hoặc mật khẩu không đúng');
+      assert.ok(!('accessToken' in body) && !('passwordHash' in body));
+    }
+  });
+
+  void it('reports locked accounts for all roles with valid credentials and permits login after reactivation', async (): Promise<void> => {
     assert.ok(currentUser);
     currentUser.status = UserStatus.INACTIVE;
+    for (const role of [Role.CUSTOMER, Role.STAFF, Role.MANAGER, Role.ADMIN]) {
+      currentUser.role = role;
+      const response: request.Response = await request(server)
+        .post('/auth/login')
+        .send({ username: fixture.username, password })
+        .expect(403);
+      const body: unknown = response.body;
+      assert.ok(typeof body === 'object' && body !== null && 'message' in body);
+      assert.equal(body.message, 'Tài khoản đã bị khóa');
+      assert.ok(!('accessToken' in body) && !('passwordHash' in body));
+    }
+    currentUser.status = UserStatus.ACTIVE;
     await request(server)
       .post('/auth/login')
       .send({ username: fixture.username, password })
+      .expect(200);
+  });
+
+  void it('does not disclose a locked account when the password is incorrect', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.status = UserStatus.INACTIVE;
+    const response: request.Response = await request(server)
+      .post('/auth/login')
+      .send({ username: fixture.username, password: 'wrong-password' })
       .expect(401);
+    const body: unknown = response.body;
+    assert.ok(typeof body === 'object' && body !== null && 'message' in body);
+    assert.equal(body.message, 'Tên đăng nhập hoặc mật khẩu không đúng');
+    assert.ok(!('accessToken' in body));
   });
 
   void it('validates input and rejects client supplied roles', async (): Promise<void> => {

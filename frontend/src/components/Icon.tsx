@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  chart: 'M4 3v18h17M8 17v-4m5 4V8m5 9V5',
   star: 'm12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L2.9 9.6l6.3-.9L12 3Z',
   leaf: 'M5 19C1 7 12 2 21 3c1 11-6 19-16 16Zm0 0L17 7',
   arrow: 'M4 12h16m-6-6 6 6-6 6',
@@ -30,5 +31,5 @@ export interface IconProps {
 }
 
 export function Icon({ name, size = 20, ...props }: IconProps) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}><path d={paths[name]} /></svg>;
+  return <svg data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}><path d={paths[name]} /></svg>;
 }

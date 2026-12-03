@@ -13,6 +13,8 @@ import { MyReviewsPage } from './features/reviews/MyReviewsPage';
 import { StaffPage } from './features/staff/StaffPage';
 import { ManagerPage } from './features/manager/ManagerPage';
 import { AdminUsersPage } from './features/admin/AdminUsersPage';
+import { AdminHotelsPage } from './features/admin/AdminHotelsPage';
+import { AdminHotelPage } from './features/admin/AdminHotelPage';
 import { Link, useLocation } from './lib/router';
 
 export default function App() {
@@ -30,8 +32,16 @@ export default function App() {
   const staffRooms = url.pathname === '/nhan-vien/phong';
   const managerHotel = url.pathname === '/quan-ly/khach-san' || url.pathname === '/quan-ly';
   const managerRooms = url.pathname === '/quan-ly/phong';
+  const managerStatistics = url.pathname === '/quan-ly/thong-ke';
   const managerStaff = url.pathname === '/quan-ly/nhan-vien';
   const adminUsers = url.pathname === '/quan-tri/nguoi-dung';
+  const adminHotels = url.pathname === '/quan-tri/khach-san' || url.pathname === '/quan-tri';
+  const adminDetailMatch = /^\/quan-tri\/khach-san\/([^/]+)(\/thong-ke)?\/?$/.exec(url.pathname);
+  const adminStatistics = Boolean(adminDetailMatch?.[2]);
+  let adminHotelId: string | null = null;
+  if (adminDetailMatch?.[1]) {
+    try { adminHotelId = decodeURIComponent(adminDetailMatch[1]); } catch { /* Invalid IDs use the 404 page. */ }
+  }
   const detailMatch = /^\/khach-san\/([^/]+)\/?$/.exec(url.pathname);
   let hotelId: string | null = null;
   if (detailMatch?.[1]) {
@@ -39,12 +49,12 @@ export default function App() {
   }
 
   useEffect(() => {
-    document.title = `${login ? 'Đăng nhập' : register ? 'Đăng ký' : home ? 'Tìm một nơi để nghỉ' : account ? 'Thông tin tài khoản' : adminUsers ? 'Quản lý người dùng' : managerHotel ? 'Khách sạn của tôi' : managerRooms ? 'Loại phòng & phòng' : managerStaff ? 'Nhân viên khách sạn' : staffBookings ? 'Booking khách sạn' : staffRooms ? 'Quản lý phòng' : myReviews ? 'Đánh giá của tôi' : history ? 'Lịch sử đặt phòng' : booking ? 'Đặt phòng' : hotelId ? 'Chi tiết khách sạn' : 'Không tìm thấy trang'} · Lá Stay`;
-  }, [login, register, home, account, booking, history, myReviews, hotelId, staffBookings, staffRooms, managerHotel, managerRooms, managerStaff, adminUsers]);
+    document.title = `${managerStatistics || (adminHotelId && adminStatistics) ? 'Thống kê booking' : login ? 'Đăng nhập' : register ? 'Đăng ký' : home ? 'Tìm một nơi để nghỉ' : account ? 'Thông tin tài khoản' : adminUsers ? 'Quản lý người dùng' : adminHotels ? 'Quản lý khách sạn' : adminHotelId ? 'Quản trị khách sạn' : managerHotel ? 'Khách sạn của tôi' : managerRooms ? 'Loại phòng & phòng' : managerStaff ? 'Nhân viên khách sạn' : staffBookings ? 'Booking khách sạn' : staffRooms ? 'Quản lý phòng' : myReviews ? 'Đánh giá của tôi' : history ? 'Lịch sử đặt phòng' : booking ? 'Đặt phòng' : hotelId ? 'Chi tiết khách sạn' : 'Không tìm thấy trang'} · Lá Stay`;
+  }, [login, register, home, account, booking, history, myReviews, hotelId, staffBookings, staffRooms, managerHotel, managerRooms, managerStaff, adminUsers, adminHotels, adminHotelId, managerStatistics, adminStatistics]);
 
   const content = <>
     {notice && <div className="session-notice" role="status"><span>{notice}</span><button className="icon-button" aria-label="Đóng thông báo" onClick={dismissNotice}><Icon name="close" size={18} /></button></div>}
-    {home ? <HomePage search={url.search} /> : hotelId ? <HotelDetailPage key={hotelId} hotelId={hotelId} search={url.search} /> : adminUsers ? <AdminUsersPage search={url.search} /> : managerHotel || managerRooms || managerStaff ? <ManagerPage view={managerHotel ? 'hotel' : managerRooms ? 'rooms' : 'staff'} search={url.search} /> : staffBookings || staffRooms ? <StaffPage view={staffBookings ? 'bookings' : 'rooms'} search={url.search} /> : booking ? <BookingPage search={url.search} /> : history ? <BookingHistoryPage search={url.search} /> : myReviews ? <MyReviewsPage search={url.search} /> : account ? <AccountPage /> : login || register ? <AuthPage key={url.pathname} mode={register ? 'register' : 'login'} registered={url.searchParams.get('registered') === '1'} /> : <main id="main-content" className="not-found container"><span className="eyebrow">404 · ĐI LẠC MỘT CHÚT</span><h1 id="page-title" tabIndex={-1}>Trang này chưa có ở Lá.</h1><p>Quay lại để tìm một điểm dừng chân khác nhé.</p><Link to="/" className="button button-primary">Về trang chính<Icon name="arrow" size={18} /></Link></main>}
+    {home ? <HomePage search={url.search} /> : hotelId ? <HotelDetailPage key={hotelId} hotelId={hotelId} search={url.search} /> : adminHotels ? <AdminHotelsPage search={url.search} /> : adminHotelId ? <AdminHotelPage hotelId={adminHotelId} search={url.search} statistics={Boolean(adminStatistics)} /> : adminUsers ? <AdminUsersPage search={url.search} /> : managerHotel || managerRooms || managerStaff || managerStatistics ? <ManagerPage view={managerHotel ? 'hotel' : managerRooms ? 'rooms' : managerStatistics ? 'statistics' : 'staff'} search={url.search} /> : staffBookings || staffRooms ? <StaffPage view={staffBookings ? 'bookings' : 'rooms'} search={url.search} /> : booking ? <BookingPage search={url.search} /> : history ? <BookingHistoryPage search={url.search} /> : myReviews ? <MyReviewsPage search={url.search} /> : account ? <AccountPage /> : login || register ? <AuthPage key={url.pathname} mode={register ? 'register' : 'login'} registered={url.searchParams.get('registered') === '1'} /> : <main id="main-content" className="not-found container"><span className="eyebrow">404 · ĐI LẠC MỘT CHÚT</span><h1 id="page-title" tabIndex={-1}>Trang này chưa có ở Lá.</h1><p>Quay lại để tìm một điểm dừng chân khác nhé.</p><Link to="/" className="button button-primary">Về trang chính<Icon name="arrow" size={18} /></Link></main>}
     {home && <footer className="site-footer container"><div><Brand /><p>Một nơi dừng chân. Một khởi đầu mới.</p></div><span>Hotel Booking · {new Date().getFullYear()}</span><Link to={state.status === 'authenticated' ? '/dat-phong' : '/dang-nhap'}>{state.status === 'authenticated' ? 'Đặt phòng' : 'Tài khoản của bạn'} <Icon name="arrow" size={15} /></Link></footer>}
   </>;
 

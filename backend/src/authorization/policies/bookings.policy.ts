@@ -24,6 +24,6 @@ export class BookingsPolicy {
       return false;
     }
 
-    return user.role === Role.CUSTOMER;
+    return true;
   }
 }

@@ -23,7 +23,7 @@ export function BookingHistoryPage({ search }: { search: string }) {
     <div className="history-heading"><div><span className="eyebrow">NHỮNG ĐIỂM DỪNG CHÂN CỦA BẠN</span>
       <h1 id="page-title" tabIndex={-1}>Lịch sử đặt phòng</h1>
       <p>Theo dõi yêu cầu và quản lý những khoảng nghỉ của bạn.</p></div>
-      {state.status === 'authenticated' && state.user.role === 'CUSTOMER' && <Link to="/dat-phong" className="button button-primary">Đặt phòng mới<Icon name="arrow" size={17} /></Link>}
+      {state.status === 'authenticated' && <Link to="/dat-phong" className="button button-primary">Đặt phòng mới<Icon name="arrow" size={17} /></Link>}
     </div>
     {state.status === 'loading' && <p role="status">Đang kiểm tra phiên đăng nhập…</p>}
     {state.status === 'guest' && <div className="empty-state"><Icon name="user" size={28} /><h2>Đăng nhập để xem đặt phòng</h2><p>Lịch sử chỉ hiển thị các đơn thuộc tài khoản của bạn.</p><Link to={`/dang-nhap?${new URLSearchParams({ next: path })}`} className="button button-primary">Đăng nhập để tiếp tục</Link></div>}

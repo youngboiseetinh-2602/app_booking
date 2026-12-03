@@ -6,7 +6,8 @@
     "dev": "concurrently --kill-others --names backend,frontend --prefix-colors blue,green \"npm run dev:backend\" \"npm run dev:frontend\"",
     "dev:backend": "npm --prefix backend run start:dev",
     "dev:frontend": "npm --prefix frontend run dev",
-    "install:all": "npm ci --prefix backend && npm ci --prefix frontend"
+    "install:all": "npm ci --prefix backend && npm ci --prefix frontend",
+    "db:setup": "npm --prefix backend run db:setup"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

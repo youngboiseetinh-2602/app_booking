@@ -7,7 +7,7 @@ import type { BookingFilters } from './api';
 import { isBookingStatus } from './api';
 import { toLocalInput } from './filters';
 
-export function BookingFilterForm({ filters }: { filters: BookingFilters }) {
+export function BookingFilterForm({ filters, path = '/nhan-vien/booking' }: { filters: BookingFilters; path?: string }) {
   const form = useRef<HTMLFormElement>(null);
   const [status, setStatus] = useState(filters.status);
   const [start, setStart] = useState(() => toLocalInput(filters.start));
@@ -24,7 +24,7 @@ export function BookingFilterForm({ filters }: { filters: BookingFilters }) {
     const params = new URLSearchParams();
     if (status) params.set('status', status);
     if (start) { params.set('start', new Date(start).toISOString()); params.set('end', new Date(end).toISOString()); }
-    navigate(`/nhan-vien/booking${params.size ? `?${params}` : ''}`);
+    navigate(`${path}${params.size ? `?${params}` : ''}`);
   }
 
   return <form ref={form} className="staff-filter-form" aria-label="Lọc booking khách sạn" onSubmit={submit} noValidate>
@@ -32,6 +32,6 @@ export function BookingFilterForm({ filters }: { filters: BookingFilters }) {
     <div className="staff-filter-fields"><div className="field"><label htmlFor="booking-status-filter">Trạng thái booking</label><select id="booking-status-filter" value={status} onChange={event => { const value = event.target.value; if (value === '' || isBookingStatus(value)) setStatus(value); }}><option value="">Tất cả trạng thái</option>{Object.entries(bookingStatusNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
       <Field label="Ngày tạo từ" name="start" type="datetime-local" value={start} error={errors.start} onChange={event => { setStart(event.target.value); setErrors({}); }} />
       <Field label="Ngày tạo đến" name="end" type="datetime-local" value={end} error={errors.end} onChange={event => { setEnd(event.target.value); setErrors({}); }} />
-    </div><div className="staff-filter-actions"><button className="button button-primary" type="submit">Áp dụng bộ lọc</button><Link to="/nhan-vien/booking" className="button button-outline" onClick={() => { setStatus(''); setStart(''); setEnd(''); setErrors({}); }}>Xóa bộ lọc</Link></div>
+    </div><div className="staff-filter-actions"><button className="button button-primary" type="submit">Áp dụng bộ lọc</button><Link to={path} className="button button-outline" onClick={() => { setStatus(''); setStart(''); setEnd(''); setErrors({}); }}>Xóa bộ lọc</Link></div>
   </form>;
 }

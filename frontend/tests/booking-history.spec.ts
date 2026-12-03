@@ -62,7 +62,7 @@ for (const role of ['CUSTOMER', 'STAFF', 'MANAGER', 'ADMIN']) {
     await page.getByText('Xem chi tiết đơn', { exact: true }).click();
     await expect(page.getByText(booking.id, { exact: true })).toBeVisible();
     await expect(page.getByRole('article')).toContainText(user.fullName);
-    await expect(page.getByRole('link', { name: 'Đặt phòng mới' })).toHaveCount(role === 'CUSTOMER' ? 1 : 0);
+    await expect(page.getByRole('link', { name: 'Đặt phòng mới' })).toHaveAttribute('href', '/dat-phong');
   });
 }
 
