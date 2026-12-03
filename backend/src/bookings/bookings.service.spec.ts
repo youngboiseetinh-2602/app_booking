@@ -10,6 +10,7 @@ import {
   And,
   DataSource,
   EntityManager,
+  EntitySchema,
   In,
   LessThan,
   MoreThan,
@@ -46,6 +47,12 @@ jest.unstable_mockModule('../hotels/entities/hotel.entity', () => ({
 jest.unstable_mockModule('./entities/booking.entity', () => ({
   Booking: class Booking {},
 }));
+
+class MetadataDataSource extends DataSource {
+  async prepareEntities(): Promise<void> {
+    await this.buildMetadatas();
+  }
+}
 
 describe('BookingsService.getMyBooking', (): void => {
   let service: BookingsService;
@@ -343,14 +350,6 @@ describe('BookingsService.getMyBooking', (): void => {
     });
 
     it('returns only available room DTOs without authentication or booking details', async (): Promise<void> => {
-      const occupiedRoom: Room = new RoomEntity();
-      occupiedRoom.id = 'occupied-room';
-      occupiedRoom.roomTypeId = roomType.id;
-      occupiedRoom.name = '102';
-      occupiedRoom.status = RoomStatus.ACTIVE;
-      findRooms.mockResolvedValue([occupiedRoom, room]);
-      bookingExists.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-
       const responses: RoomResponeDto[] = await service.overlapCheck(
         roomType.id,
         dto,
@@ -363,22 +362,12 @@ describe('BookingsService.getMyBooking', (): void => {
         name: room.name,
         status: RoomStatus.ACTIVE,
       });
-      expect(findRooms).toHaveBeenCalledWith({
-        where: { roomTypeId: roomType.id, status: RoomStatus.ACTIVE },
-        order: { name: 'ASC', id: 'ASC' },
-      });
-      expect(bookingExists).toHaveBeenCalledWith({
-        where: {
-          roomId: room.id,
-          status: In([BookingStatus.PENDING, BookingStatus.ACCEPT]),
-          startTime: LessThan(new Date(dto.endTime)),
-          endTime: MoreThan(new Date(dto.startTime)),
-        },
-      });
+      expect(findRooms).toHaveBeenCalledTimes(1);
+      expect(bookingExists).not.toHaveBeenCalled();
     });
 
     it('returns an empty list when every room is occupied', async (): Promise<void> => {
-      bookingExists.mockResolvedValue(true);
+      findRooms.mockResolvedValue([]);
       await expect(service.overlapCheck(roomType.id, dto)).resolves.toEqual([]);
     });
 
@@ -428,8 +417,67 @@ describe('BookingsService.getMyBooking', (): void => {
 
     it('propagates overlap query failures', async (): Promise<void> => {
       const error: Error = new Error('Database unavailable');
-      bookingExists.mockRejectedValue(error);
+      findRooms.mockRejectedValue(error);
       await expect(service.overlapCheck(roomType.id, dto)).rejects.toBe(error);
+    });
+
+    it('generates one correlated NOT EXISTS query with strict time boundaries and bound values', async (): Promise<void> => {
+      await service.overlapCheck(roomType.id, dto);
+      const connection: MetadataDataSource = new MetadataDataSource({
+        type: 'postgres',
+        entities: [
+          new EntitySchema<Room>({
+            name: 'Room',
+            target: RoomEntity,
+            tableName: 'rooms',
+            columns: {
+              id: { type: 'uuid', primary: true },
+              roomTypeId: { type: 'uuid' },
+              name: { type: 'varchar' },
+              status: { type: 'enum', enum: RoomStatus },
+            },
+          }),
+        ],
+      });
+      await connection.prepareEntities();
+      const options = findRooms.mock.calls[0][0];
+      const [sql, parameters] = connection
+        .getRepository(RoomEntity)
+        .createQueryBuilder('Room')
+        .setFindOptions(options ?? {})
+        .getQueryAndParameters();
+      expect(sql).toContain('NOT EXISTS');
+      expect(sql).toContain('"Room"."id" = "booking"."roomId"');
+      expect(sql).toContain('"booking"."status" IN ($3, $4)');
+      expect(sql).toContain('"booking"."startTime" < $5');
+      expect(sql).toContain('"booking"."endTime" > $6');
+      expect(sql).toContain('ORDER BY "Room"."name" ASC, "Room"."id" ASC');
+      expect(parameters).toEqual([
+        roomType.id,
+        RoomStatus.ACTIVE,
+        BookingStatus.PENDING,
+        BookingStatus.ACCEPT,
+        new Date(dto.endTime),
+        new Date(dto.startTime),
+      ]);
+    });
+
+    it('does not add per-room booking queries when the result grows to 100 rooms', async (): Promise<void> => {
+      const rooms: Room[] = [];
+      for (let index: number = 0; index < 100; index++) {
+        const candidate: Room = new RoomEntity();
+        candidate.id = `room-${index}`;
+        candidate.roomTypeId = roomType.id;
+        candidate.name = String(index);
+        candidate.status = RoomStatus.ACTIVE;
+        rooms.push(candidate);
+      }
+      findRooms.mockResolvedValue(rooms);
+      await expect(
+        service.overlapCheck(roomType.id, dto),
+      ).resolves.toHaveLength(100);
+      expect(findRooms).toHaveBeenCalledTimes(1);
+      expect(bookingExists).not.toHaveBeenCalled();
     });
   });
 
@@ -544,15 +592,31 @@ describe('BookingsService.getMyBooking', (): void => {
       expect(transaction).not.toHaveBeenCalled();
     });
 
-    it.each([Role.ADMIN, Role.STAFF, Role.MANAGER])(
-      'denies %s',
+    it.each([Role.CUSTOMER, Role.STAFF, Role.MANAGER, Role.ADMIN])(
+      'allows %s to book personally regardless of the assigned hotel',
       async (role: Role): Promise<void> => {
+        const actor: AuthenticatedUser = {
+          ...currentUser,
+          id: '27ab2c50-c5c6-42cf-928a-140143c0d8f2',
+          role: role,
+          hotelId: null,
+        };
+        if (role === Role.STAFF || role === Role.MANAGER) {
+          actor.hotelId = 'another-hotel';
+        }
         await expect(
-          context.run({ user: { ...currentUser, role } }, (): Promise<string> =>
+          context.run({ user: actor }, (): Promise<string> =>
             service.createBooking(dto),
           ),
-        ).rejects.toBeInstanceOf(ForbiddenException);
-        expect(transaction).not.toHaveBeenCalled();
+        ).resolves.toBe('Tạo yêu cầu thành công, chờ thông báo từ khách sạn');
+        expect(saveBooking).toHaveBeenCalledWith(
+          expect.objectContaining({
+            userId: actor.id,
+            roomId: dto.roomId,
+            status: BookingStatus.PENDING,
+            totalPrice: 200000,
+          }),
+        );
       },
     );
 
@@ -655,6 +719,29 @@ describe('BookingsService.getMyBooking', (): void => {
           (): Promise<BookingResponeDto> => service.cancelMyBooking(booking.id),
         );
       }
+
+      it.each([BookingStatus.PENDING, BookingStatus.ACCEPT])(
+        'blocks cancellation and quotes for overdue %s before the next background sweep',
+        async (status: BookingStatus): Promise<void> => {
+          booking.status = status;
+          jest.setSystemTime(new Date(booking.endTime.getTime() + 1));
+          await expect(cancel()).rejects.toBeInstanceOf(ConflictException);
+          await expect(
+            context.run({ user: currentUser }, (): Promise<unknown> =>
+              service.getCancellationQuote(booking.id),
+            ),
+          ).rejects.toBeInstanceOf(ConflictException);
+          expect(saveBooking).not.toHaveBeenCalled();
+          expect(booking.status).toBe(status);
+        },
+      );
+
+      it('allows cancellation at the exact endTime because expiration is strictly after checkout', async (): Promise<void> => {
+        jest.setSystemTime(booking.endTime);
+        await expect(cancel()).resolves.toMatchObject({
+          status: BookingStatus.CANCEL,
+        });
+      });
 
       it('cancels an owned pending booking for free and returns only DTO fields', async (): Promise<void> => {
         const response: BookingResponeDto = await cancel();
@@ -922,6 +1009,8 @@ describe('BookingsService.getMyBooking', (): void => {
         booking.id = 'booking-id';
         booking.roomId = room.id;
         booking.userId = currentUser.id;
+        booking.startTime = new Date(dto.startTime);
+        booking.endTime = new Date(dto.endTime);
         booking.status = BookingStatus.PENDING;
         booking.totalPrice = 200000;
         booking.cancellationFee = 0;
@@ -937,6 +1026,18 @@ describe('BookingsService.getMyBooking', (): void => {
           service.updateBookingStatus(booking.id, status),
         );
       }
+
+      it.each([BookingStatus.ACCEPT, BookingStatus.CANCEL])(
+        'blocks staff decision %s after checkout before the next sweep',
+        async (status: BookingStatus): Promise<void> => {
+          booking.endTime = new Date(Date.now() - 1);
+          await expect(update(status)).rejects.toBeInstanceOf(
+            ConflictException,
+          );
+          expect(saveBooking).not.toHaveBeenCalled();
+          expect(booking.status).toBe(BookingStatus.PENDING);
+        },
+      );
 
       it('charges the accepted cancellation fee when staff accepts before the owner cancels', async (): Promise<void> => {
         booking.startTime = new Date(Date.now() + 3600000);

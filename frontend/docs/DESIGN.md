@@ -42,6 +42,18 @@ Nhân viên hiển thị bằng các thẻ có tên, username, email, điện th
 
 ADMIN có mục sidebar **Quản lý người dùng** tại `/quan-tri/nguoi-dung`, danh sách toàn hệ thống có vai trò/trạng thái bằng chữ và phân trang theo tổng từ API. ADMIN và MANAGER dùng chung thẻ tài khoản và form **Chỉnh sửa trạng thái** nằm trong thẻ; MANAGER chỉ xem STAFF khách sạn mình. Form có select Đang hoạt động/Tạm khóa, Lưu/Hủy và bước xác nhận giải thích ảnh hưởng đến đăng nhập; khi ADMIN tắt chính mình, nội dung xác nhận nói rõ phiên sẽ kết thúc. Trạng thái chỉ thay đổi trên danh sách sau khi API xác nhận và tải lại. API lỗi giữ lựa chọn và focus quay về select; 401 xóa nội dung riêng tư, không tự gửi lại khi mất kết nối. Thẻ hai cột ở desktop, một cột ở màn hình nhỏ; nội dung dài xuống dòng, nhãn trạng thái không bị ép hẹp, các nút form đủ chiều rộng trên điện thoại.
 
+ADMIN có thêm **Quản lý khách sạn**: danh sách thẻ hai cột trên desktop, một cột ở tablet/mobile, với tên/thành phố/địa chỉ/trạng thái để phân biệt khách sạn trùng tên. Form tạo nằm trong danh sách, chi tiết là route riêng theo ID; mọi thao tác sửa và tạo MANAGER hiển thị rõ khách sạn đang chọn. Không mở đồng thời form sửa khách sạn và tạo quản lý. Dùng chung validation khách sạn với MANAGER và form tài khoản cho STAFF/MANAGER; giữ các tương tác bàn phím, loading/error/success và mật khẩu không lưu storage. Nội dung dài xuống dòng trong cả phần giới thiệu lẫn form. Bộ lọc tài khoản có vai trò/trạng thái, phạm vi khách sạn chọn qua danh sách, nút áp dụng/xóa/bỏ phạm vi và giữ tiêu chí trên URL. Phân trang khách sạn không hiển thị tổng số suy đoán; bộ lọc kết hợp tài khoản dùng tổng API.
+
+Luồng đặt phòng cá nhân dùng chung cho CUSTOMER/STAFF/MANAGER/ADMIN đang hoạt động. Mọi vai trò có mục Đặt phòng và nút Đặt phòng mới ở lịch sử cá nhân; khách chưa đăng nhập có lời mời đăng nhập chung và quay lại đúng khách sạn. Chủ booking lấy từ phiên đăng nhập, còn các thao tác quản trị tiếp tục kiểm tra quyền riêng ở backend.
+
+## Chuyển động và phản hồi tương tác
+
+Dùng token `--motion-fast: 160ms`, `--motion-normal: 220ms` và `--motion-ease` trong CSS chung. Nút chuyển màu/bóng nhẹ, phản hồi khi nhấn và mũi tên dịch ngắn khi hover; nút bị vô hiệu hóa không chuyển động. Thẻ khách sạn có liên kết được nâng nhẹ, phần minh họa phóng rất nhỏ; các thẻ thông tin và form quản trị giữ vị trí. Sidebar/tab chuyển màu, lựa chọn phòng chuyển viền và nền, form/thông báo xuất hiện bằng fade ngắn. Không animate chiều cao hoặc kích thước gây dịch bố cục.
+
+Hover dịch chuyển chỉ áp dụng cho thiết bị có chuột chính xác. `prefers-reduced-motion: reduce` tắt animation/transition và bỏ hiệu ứng đóng bằng JavaScript. Vẫn giữ outline bàn phím và nhãn trạng thái.
+
+Dialog xác nhận mở/đóng nhẹ, menu mobile trượt từ trái. Dùng dialog native để giữ focus trap và nền inert; khi đóng, khóa thao tác bên trong để không gửi nhầm yêu cầu, sau đó trả focus và mở khóa cuộn. Chuyển trang/đăng xuất đóng ngay để trang đích nhận focus; unmount hủy animation đang chạy. Không trì hoãn kết quả ghi API để chờ hiệu ứng.
+
 ## Kiểm tra
 
 Playwright kiểm tra các màn hình ở 320/375/768/1440 px, với danh sách nhiều khách sạn, tên/địa chỉ dài và khách sạn trùng tên khác thành phố. Kiểm tra số cột 1/2/3 theo viewport, không tràn ngang, trang chi tiết đúng khách sạn và loại phòng, URL/reload/Back, phân trang, điều hướng và lỗi form. Kiểm tra tự động không thay thế nghiệm thu accessibility và nghiệp vụ với dữ liệu thật.

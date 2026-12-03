@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals';
 import { PasswordHasher } from '@nestjs/authentication';
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { Role } from '../common/enums/role.enum';
 import { UserStatus } from '../common/enums/user-status.enum';
@@ -117,10 +117,24 @@ describe('AuthService.login', (): void => {
     expect(issue).not.toHaveBeenCalled();
   });
 
-  it('rejects inactive accounts even when the password is valid', async (): Promise<void> => {
+  it.each([Role.CUSTOMER, Role.STAFF, Role.MANAGER, Role.ADMIN])(
+    'reports a locked %s account only after verifying the password and never issues a token',
+    async (role: Role): Promise<void> => {
+      user.role = role;
+      user.status = UserStatus.INACTIVE;
+      await expect(service.login(dto)).rejects.toEqual(
+        new ForbiddenException('Tài khoản đã bị khóa'),
+      );
+      expect(verify).toHaveBeenCalledWith(dto.password, user.passwordHash);
+      expect(issue).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the credentials error for an incorrect password on a locked account', async (): Promise<void> => {
     user.status = UserStatus.INACTIVE;
-    await expect(service.login(dto)).rejects.toBeInstanceOf(
-      UnauthorizedException,
+    verify.mockResolvedValue(false);
+    await expect(service.login(dto)).rejects.toEqual(
+      new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không đúng'),
     );
     expect(issue).not.toHaveBeenCalled();
   });

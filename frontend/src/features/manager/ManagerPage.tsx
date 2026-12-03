@@ -7,11 +7,12 @@ import type { Hotel } from '../hotels/api';
 import { ManagerHotel } from './ManagerHotel';
 import { ManagerRooms } from './ManagerRooms';
 import { ManagerStaff } from './ManagerStaff';
+import { BookingStatistics } from '../reports/BookingStatistics';
 
-type ManagerView = 'hotel' | 'rooms' | 'staff';
+type ManagerView = 'hotel' | 'rooms' | 'staff' | 'statistics';
 type HotelState = { status: 'loading'; key: number } | { status: 'ready'; key: number; hotel: Hotel } | { status: 'error'; key: number; message: string };
-const paths = { hotel: '/quan-ly/khach-san', rooms: '/quan-ly/phong', staff: '/quan-ly/nhan-vien' };
-const titles = { hotel: 'Khách sạn của tôi', rooms: 'Loại phòng & phòng', staff: 'Nhân viên khách sạn' };
+const paths = { hotel: '/quan-ly/khach-san', rooms: '/quan-ly/phong', staff: '/quan-ly/nhan-vien', statistics: '/quan-ly/thong-ke' };
+const titles = { hotel: 'Khách sạn của tôi', rooms: 'Loại phòng & phòng', staff: 'Nhân viên khách sạn', statistics: 'Thống kê booking' };
 
 export function ManagerPage({ view, search }: { view: ManagerView; search: string }) {
   const { state: auth } = useAuth();
@@ -47,10 +48,11 @@ function ManagerWorkspace({ hotelId, token, view, search }: { hotelId: string; t
     {success && view === 'hotel' && <p ref={successRef} tabIndex={-1} className="feedback success" role="status">{success}</p>}
     {current.status === 'ready' && <>
       <div className="staff-hotel-context"><div><span className="eyebrow">KHÁCH SẠN BẠN QUẢN LÝ</span><h2>{current.hotel.name}</h2><p>{current.hotel.address}, {current.hotel.city}</p></div><span className={`status-badge ${current.hotel.status === 'INACTIVE' ? 'inactive' : ''}`}>{current.hotel.status === 'ACTIVE' ? 'Đang hoạt động' : 'Tạm ngưng hoạt động'}</span></div>
-      <nav className="staff-tabs" aria-label="Công việc quản lý">{(['hotel', 'rooms', 'staff'] as const).map(item => <Link key={item} to={paths[item]} aria-current={view === item ? 'page' : undefined}>{titles[item]}</Link>)}</nav>
+      <nav className="staff-tabs" aria-label="Công việc quản lý">{(['hotel', 'rooms', 'staff', 'statistics'] as const).map(item => <Link key={item} to={paths[item]} aria-current={view === item ? 'page' : undefined}>{titles[item]}</Link>)}</nav>
       {view === 'hotel' ? <ManagerHotel hotel={current.hotel} token={token} saved={message => { setSuccess(message); setRevision(value => value + 1); }} refresh={() => { setSuccess(''); setRevision(value => value + 1); }} />
         : view === 'rooms' ? <ManagerRooms key={`rooms:${search}`} hotelId={hotelId} token={token} search={search} />
-          : <ManagerStaff key={`staff:${search}`} hotelId={hotelId} token={token} search={search} />}
+          : view === 'statistics' ? <BookingStatistics hotelId={hotelId} token={token} search={search} path={paths.statistics} />
+            : <ManagerStaff key={`staff:${search}`} hotelId={hotelId} token={token} search={search} />}
     </>}
   </>;
 }

@@ -96,7 +96,7 @@ export function BookingForm({ hotel, roomTypes }: { hotel: Hotel; roomTypes: Roo
     const input = validate(now);
     if (!input) return;
     if (!room || !type) { setError('Vui lòng kiểm tra phòng trống và chọn một phòng.'); return; }
-    if (auth.status !== 'authenticated' || auth.user.role !== 'CUSTOMER') { setError('Vui lòng đăng nhập bằng tài khoản khách hàng để đặt phòng.'); return; }
+    if (auth.status !== 'authenticated') { setError('Vui lòng đăng nhập để đặt phòng.'); return; }
     const controller = new AbortController();
     bookingRequest.current = controller;
     setBusy(true);
@@ -120,8 +120,7 @@ export function BookingForm({ hotel, roomTypes }: { hotel: Hotel; roomTypes: Roo
 
   if (hotel.status !== 'ACTIVE') return <div className="feedback" role="status">Khách sạn đang tạm ngưng hoạt động. Vui lòng chọn khách sạn khác.</div>;
   if (auth.status === 'loading') return <p role="status">Đang kiểm tra phiên đăng nhập…</p>;
-  if (auth.status === 'guest') return <div className="booking-login-prompt"><Icon name="user" size={28} /><h2>Đăng nhập để đặt phòng</h2><p>Dùng tài khoản khách hàng để chọn phòng và gửi yêu cầu đến {hotel.name}.</p><Link to={`/dang-nhap?${new URLSearchParams({ next: `/dat-phong?${new URLSearchParams({ hotelId: hotel.id })}` })}`} className="button button-primary">Đăng nhập để tiếp tục <Icon name="arrow" size={18} /></Link></div>;
-  if (auth.user.role !== 'CUSTOMER') return <div className="feedback" role="status">Chức năng đặt phòng dành cho tài khoản khách hàng. Tài khoản hiện tại đang dùng cho quản trị khách sạn.</div>;
+  if (auth.status === 'guest') return <div className="booking-login-prompt"><Icon name="user" size={28} /><h2>Đăng nhập để đặt phòng</h2><p>Đăng nhập bằng tài khoản của bạn để chọn phòng và gửi yêu cầu đến {hotel.name}.</p><Link to={`/dang-nhap?${new URLSearchParams({ next: `/dat-phong?${new URLSearchParams({ hotelId: hotel.id })}` })}`} className="button button-primary">Đăng nhập để tiếp tục <Icon name="arrow" size={18} /></Link></div>;
   if (receipt) return <section className="booking-receipt" aria-labelledby="booking-success-title"><span className="receipt-icon"><Icon name="check" size={30} /></span><span className="eyebrow">YÊU CẦU ĐÃ ĐƯỢC GỬI</span><h2 ref={successTitle} id="booking-success-title" tabIndex={-1}>Chờ một chút, chuyến đi sắp bắt đầu.</h2><p role="status">{receipt.message}</p><span className="pending-badge">Chờ khách sạn duyệt</span><dl className="booking-receipt-facts"><div><dt>Khách sạn</dt><dd>{hotel.name}</dd></div><div><dt>Phòng</dt><dd>{receipt.room} · {receipt.type}</dd></div><div><dt>Nhận phòng</dt><dd>{new Date(receipt.start).toLocaleString('vi-VN')}</dd></div><div><dt>Trả phòng</dt><dd>{new Date(receipt.end).toLocaleString('vi-VN')}</dd></div><div><dt>Số khách</dt><dd>{receipt.guests}</dd></div><div><dt>Tạm tính</dt><dd>{formatPrice(receipt.estimate)}</dd></div></dl><div className="booking-receipt-actions"><Link to="/lich-su-dat-phong" className="button button-primary">Xem lịch sử đặt phòng<Icon name="clock" size={17} /></Link><button className="button button-outline" onClick={() => setReceipt(null)}>Tạo yêu cầu khác <Icon name="arrow" size={17} /></button></div></section>;
   if (!types.length) return <div className="feedback" role="status">Khách sạn chưa có loại phòng đang hoạt động. Vui lòng chọn khách sạn khác.</div>;
 

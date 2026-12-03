@@ -1,0 +1,18 @@
+# Use together with compose.yaml; pull the images produced by GitHub Actions.
+services:
+  migrate:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the GHCR backend image}:${IMAGE_TAG:?Set IMAGE_TAG to a published tag}
+    build: !reset null
+    pull_policy: always
+  backend:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the GHCR backend image}:${IMAGE_TAG:?Set IMAGE_TAG to a published tag}
+    build: !reset null
+    pull_policy: always
+  frontend:
+    image: ${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to the GHCR frontend image}:${IMAGE_TAG:?Set IMAGE_TAG to a published tag}
+    build: !reset null
+    pull_policy: always
+  seed:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the GHCR backend image}:${IMAGE_TAG:?Set IMAGE_TAG to a published tag}
+    build: !reset null
+    pull_policy: always

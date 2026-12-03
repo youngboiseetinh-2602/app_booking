@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '../../lib/api';
+import { useDialogDismiss } from '../../lib/useDialogDismiss';
 import { formatBookingTime } from '../bookings/history-api';
 import type { PersonalBooking } from '../bookings/history-api';
 import { decideBooking } from './api';
@@ -8,7 +9,7 @@ export function BookingDecisionDialog({ booking, decision, token, close, finishe
   booking: PersonalBooking; decision: 'ACCEPT' | 'CANCEL'; token: string;
   close: () => void; finished: (success: boolean, message: string) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const { dialogRef: dialog, dismiss, closing } = useDialogDismiss(close);
   const inFlight = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -21,9 +22,9 @@ export function BookingDecisionDialog({ booking, decision, token, close, finishe
       inFlight.current?.abort(); element?.close(); document.body.style.overflow = overflow;
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
-  }, []);
+  }, [dialog]);
   async function confirm(): Promise<void> {
-    if (inFlight.current) return;
+    if (inFlight.current || closing.current) return;
     const controller = new AbortController();
     inFlight.current = controller; setBusy(true);
     try {
@@ -34,11 +35,11 @@ export function BookingDecisionDialog({ booking, decision, token, close, finishe
         ? 'Chưa xác định được kết quả xử lý. Danh sách đang tải lại; hãy kiểm tra trạng thái trước khi thử lại.' : errorMessage(error));
     }
   }
-  return <dialog ref={dialog} className="cancel-booking-dialog" aria-labelledby="booking-decision-title" onCancel={event => { event.preventDefault(); if (!inFlight.current) close(); }}>
+  return <dialog ref={dialog} className="cancel-booking-dialog" aria-labelledby="booking-decision-title" onCancel={event => { event.preventDefault(); if (!inFlight.current) dismiss(); }}>
     <span className="eyebrow">XÁC NHẬN XỬ LÝ</span><h2 id="booking-decision-title">{decision === 'ACCEPT' ? 'Duyệt yêu cầu đặt phòng?' : 'Từ chối yêu cầu đặt phòng?'}</h2>
     <p className="cancel-hotel">{booking.userName}</p><p>{booking.hotelName}<br />{booking.roomName} · {booking.roomTypeName}<br />Nhận phòng: {formatBookingTime(booking.startTime)}<br />Trả phòng: {formatBookingTime(booking.endTime)}</p>
     <p>{decision === 'ACCEPT' ? 'Chỉ yêu cầu đang chờ duyệt mới được chấp nhận.' : 'Yêu cầu sẽ bị từ chối và không thu phí hủy của khách.'} Hệ thống kiểm tra lại trạng thái và quyền xử lý trước khi lưu.</p>
     {busy && <p role="status">Đang xử lý yêu cầu…</p>}
-    <div className="cancel-dialog-actions"><button autoFocus className="button button-outline" disabled={busy} onClick={close}>Quay lại</button><button className={`button ${decision === 'ACCEPT' ? 'button-primary' : 'button-danger'}`} disabled={busy} onClick={() => { void confirm(); }}>{busy ? 'Đang xử lý…' : decision === 'ACCEPT' ? 'Xác nhận duyệt' : 'Xác nhận từ chối'}</button></div>
+    <div className="cancel-dialog-actions"><button autoFocus className="button button-outline" disabled={busy} onClick={dismiss}>Quay lại</button><button className={`button ${decision === 'ACCEPT' ? 'button-primary' : 'button-danger'}`} disabled={busy} onClick={() => { void confirm(); }}>{busy ? 'Đang xử lý…' : decision === 'ACCEPT' ? 'Xác nhận duyệt' : 'Xác nhận từ chối'}</button></div>
   </dialog>;
 }

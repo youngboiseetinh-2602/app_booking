@@ -29,7 +29,7 @@ function rememberLookup(key: string, hotels: Hotel[]): Hotel[] {
   return hotels;
 }
 
-function parseHotel(data: unknown): Hotel {
+export function parseHotel(data: unknown): Hotel {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.name !== 'string' ||
     (data.description !== null && typeof data.description !== 'string') ||
     typeof data.address !== 'string' || typeof data.city !== 'string' || typeof data.phone !== 'string' ||

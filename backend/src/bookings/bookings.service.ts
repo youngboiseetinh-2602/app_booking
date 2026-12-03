@@ -13,6 +13,7 @@ import {
   LessThan,
   MoreThan,
   MoreThanOrEqual,
+  Raw,
   Repository,
   type EntityManager,
   type FindManyOptions,
@@ -36,6 +37,10 @@ import { Hotel } from '../hotels/entities/hotel.entity';
 import { calculatePaginationOffset } from '../common/utils/pagination.util';
 import { CancelBookingDto } from './dto/cancelBooking.dto';
 import { CancellationQuoteDto } from './dto/cancellationQuote.dto';
+import {
+  createBookingResponseQuery,
+  toBookingResponeDto,
+} from './booking-response';
 
 @Injectable()
 export class BookingsService {
@@ -80,26 +85,38 @@ export class BookingsService {
     }
 
     const rooms: Room[] = await this.roomsRepository.find({
-      where: { roomTypeId: roomTypeId, status: RoomStatus.ACTIVE },
+      where: {
+        roomTypeId: roomTypeId,
+        status: RoomStatus.ACTIVE,
+        // Database loại phòng có ít nhất một booking trùng ngay trong SELECT.
+        id: Raw(
+          (roomIdColumn: string): string => {
+            return `NOT EXISTS (
+              SELECT 1 FROM "bookings" "booking"
+              WHERE ${roomIdColumn} = "booking"."roomId"
+                AND "booking"."status" IN (:...overlapStatuses)
+                AND "booking"."startTime" < :overlapEnd
+                AND "booking"."endTime" > :overlapStart
+            )`;
+          },
+          {
+            overlapStatuses: [BookingStatus.PENDING, BookingStatus.ACCEPT],
+            overlapStart: startTime,
+            overlapEnd: endTime,
+          },
+        ),
+      },
       order: { name: 'ASC', id: 'ASC' },
     });
 
     const responses: RoomResponeDto[] = [];
     for (const room of rooms) {
-      const overlaps: boolean = await this.checkBookingOverlap(
-        this.bookingsRepository,
-        room.id,
-        startTime,
-        endTime,
-      );
-      if (!overlaps) {
-        const response: RoomResponeDto = new RoomResponeDto();
-        response.id = room.id;
-        response.roomTypeId = room.roomTypeId;
-        response.name = room.name;
-        response.status = room.status;
-        responses.push(response);
-      }
+      const response: RoomResponeDto = new RoomResponeDto();
+      response.id = room.id;
+      response.roomTypeId = room.roomTypeId;
+      response.name = room.name;
+      response.status = room.status;
+      responses.push(response);
     }
 
     // Kết quả tra cứu không giữ phòng; khi đặt vẫn kiểm tra lại trong transaction.
@@ -109,10 +126,6 @@ export class BookingsService {
   async createBooking(dto: BookingRequestDto): Promise<string> {
     const currentUser: AuthenticatedUser =
       this.authenticationContext.requireUser();
-    if (currentUser.role !== Role.CUSTOMER) {
-      throw new ForbiddenException('Chỉ customer mới được phép đặt phòng');
-    }
-
     const startTime: Date = new Date(dto.startTime);
     const endTime: Date = new Date(dto.endTime);
     this.validateTimeRange(startTime, endTime);
@@ -253,6 +266,7 @@ export class BookingsService {
         if (booking.status !== BookingStatus.PENDING) {
           throw new ConflictException('Chỉ được xử lý booking đang PENDING');
         }
+        this.ensureBookingHasNotEnded(booking);
         booking.status = status;
         if (status === BookingStatus.CANCEL) {
           // Khách sạn từ chối yêu cầu chờ duyệt nên không thu phí hủy của khách.
@@ -341,7 +355,7 @@ export class BookingsService {
 
         // Tải tên hiển thị sau khi lưu; khóa booking vẫn được giữ trong transaction.
         const responseQuery: FindManyOptions<Booking> =
-          this.createBookingResponseQuery();
+          createBookingResponseQuery();
         responseQuery.where = { id: booking.id };
 
         const responseBooking: Booking | null =
@@ -349,7 +363,7 @@ export class BookingsService {
         if (responseBooking === null) {
           throw new NotFoundException('Không tìm thấy booking');
         }
-        return this.toBookingResponeDto(responseBooking);
+        return toBookingResponeDto(responseBooking);
       },
     );
   }
@@ -380,7 +394,17 @@ export class BookingsService {
         'Chỉ được hủy booking đang PENDING hoặc ACCEPT',
       );
     }
+    this.ensureBookingHasNotEnded(booking);
     return booking;
+  }
+
+  private ensureBookingHasNotEnded(booking: Booking): void {
+    // Chặn duyệt/hủy quá hạn ngay cả khi chưa tới lượt quét nền tiếp theo.
+    if (booking.endTime.getTime() < Date.now()) {
+      throw new ConflictException(
+        'Booking đã quá giờ trả phòng, không thể tiếp tục xử lý',
+      );
+    }
   }
 
   private async findCancellationHotel(
@@ -472,7 +496,7 @@ export class BookingsService {
     }
 
     // Danh sách và tổng số đơn dùng cùng bộ lọc, khách sạn lấy từ context.
-    const query: FindManyOptions<Booking> = this.createBookingResponseQuery();
+    const query: FindManyOptions<Booking> = createBookingResponseQuery();
     query.where = where;
     query.order = { createdAt: 'DESC', id: 'DESC' };
     query.skip = offset;
@@ -485,7 +509,7 @@ export class BookingsService {
 
     const responses: BookingResponeDto[] = [];
     for (const booking of bookings) {
-      const response: BookingResponeDto = this.toBookingResponeDto(booking);
+      const response: BookingResponeDto = toBookingResponeDto(booking);
       responses.push(response);
     }
     const response: HotelBookingsResponeDto = new HotelBookingsResponeDto();
@@ -503,7 +527,7 @@ export class BookingsService {
     const offset: number = calculatePaginationOffset(page, pageSize);
 
     // 2. Chỉ lấy một trang booking của người đăng nhập, mới nhất trước.
-    const query: FindManyOptions<Booking> = this.createBookingResponseQuery();
+    const query: FindManyOptions<Booking> = createBookingResponseQuery();
     query.where = { userId: currentUser.id };
     query.order = { createdAt: 'DESC', id: 'DESC' };
     query.skip = offset;
@@ -519,71 +543,12 @@ export class BookingsService {
     const responses: BookingResponeDto[] = [];
 
     for (const booking of bookings) {
-      const response: BookingResponeDto = this.toBookingResponeDto(booking);
+      const response: BookingResponeDto = toBookingResponeDto(booking);
 
       responses.push(response);
     }
 
     return responses;
-  }
-
-  private createBookingResponseQuery(): FindManyOptions<Booking> {
-    return {
-      relations: {
-        user: true,
-        room: {
-          roomType: { hotel: true },
-        },
-      },
-      select: {
-        id: true,
-        userId: true,
-        roomId: true,
-        guestCount: true,
-        startTime: true,
-        endTime: true,
-        totalPrice: true,
-        status: true,
-        cancellationFee: true,
-        createdAt: true,
-        cancelledAt: true,
-        user: {
-          id: true,
-          fullName: true,
-        },
-        room: {
-          id: true,
-          name: true,
-          roomType: {
-            id: true,
-            name: true,
-            hotelId: true,
-            hotel: { id: true, name: true },
-          },
-        },
-      },
-    };
-  }
-
-  private toBookingResponeDto(booking: Booking): BookingResponeDto {
-    const response: BookingResponeDto = new BookingResponeDto();
-    response.id = booking.id;
-    response.userId = booking.userId;
-    response.userName = booking.user.fullName;
-    response.roomId = booking.roomId;
-    response.roomName = booking.room.name;
-    response.roomTypeName = booking.room.roomType.name;
-    response.hotelId = booking.room.roomType.hotelId;
-    response.hotelName = booking.room.roomType.hotel.name;
-    response.guestCount = booking.guestCount;
-    response.startTime = booking.startTime;
-    response.endTime = booking.endTime;
-    response.totalPrice = booking.totalPrice;
-    response.status = booking.status;
-    response.cancellationFee = booking.cancellationFee;
-    response.createdAt = booking.createdAt;
-    response.cancelledAt = booking.cancelledAt;
-    return response;
   }
 
   private validateTimeRange(startTime: Date, endTime: Date): void {

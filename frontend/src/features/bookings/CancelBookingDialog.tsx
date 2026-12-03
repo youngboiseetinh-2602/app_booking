@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '../../lib/api';
+import { useDialogDismiss } from '../../lib/useDialogDismiss';
 import { formatPrice } from './api';
 import { cancelMyBooking, formatBookingTime, getCancellationQuote } from './history-api';
 import type { CancellationQuote, PersonalBooking } from './history-api';
@@ -15,7 +16,7 @@ interface CancelBookingDialogProps {
 }
 
 export function CancelBookingDialog({ booking, token, close, completed, failed }: CancelBookingDialogProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const { dialogRef: dialog, dismiss, closing } = useDialogDismiss(close);
   const request = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [quoteState, setQuoteState] = useState<QuoteState>({ status: 'loading' });
@@ -43,10 +44,10 @@ export function CancelBookingDialog({ booking, token, close, completed, failed }
       document.body.style.overflow = overflow;
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
-  }, []);
+  }, [dialog]);
 
   async function confirm(): Promise<void> {
-    if (request.current || quoteState.status !== 'ready') return;
+    if (request.current || closing.current || quoteState.status !== 'ready') return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -63,7 +64,7 @@ export function CancelBookingDialog({ booking, token, close, completed, failed }
     }
   }
 
-  return <dialog ref={dialog} className="cancel-booking-dialog" aria-labelledby="cancel-title" aria-describedby="cancel-policy" onCancel={event => { event.preventDefault(); if (!request.current) close(); }}>
+  return <dialog ref={dialog} className="cancel-booking-dialog" aria-labelledby="cancel-title" aria-describedby="cancel-policy" onCancel={event => { event.preventDefault(); if (!request.current) dismiss(); }}>
     <span className="eyebrow">XÁC NHẬN THAO TÁC</span>
     <h2 id="cancel-title">Hủy yêu cầu đặt phòng?</h2>
     <p className="cancel-hotel">{booking.hotelName}</p>
@@ -78,7 +79,7 @@ export function CancelBookingDialog({ booking, token, close, completed, failed }
     <p>Thao tác hủy không thể hoàn tác.</p>
     {busy && <p role="status">Đang gửi yêu cầu hủy. Vui lòng chờ kết quả…</p>}
     <div className="cancel-dialog-actions">
-      <button autoFocus className="button button-outline" disabled={busy} onClick={close}>Giữ đặt phòng</button>
+      <button autoFocus className="button button-outline" disabled={busy} onClick={dismiss}>Giữ đặt phòng</button>
       <button className="button button-danger" disabled={busy || quoteState.status !== 'ready'} onClick={() => { void confirm(); }}>{busy ? 'Đang hủy…' : 'Xác nhận hủy'}</button>
     </div>
   </dialog>;

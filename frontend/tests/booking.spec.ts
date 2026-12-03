@@ -154,7 +154,7 @@ test('switching hotels clears the old room and does not expose a room from anoth
   await expect(page.getByRole('radio')).toHaveCount(0);
 });
 
-test('guest login resumes the selected hotel and staff cannot submit customer bookings', async ({ page }) => {
+test('guest login resumes the selected hotel and unlocks the booking form', async ({ page }) => {
   await page.goto(selectedPath);
   await page.getByRole('link', { name: 'Đăng nhập để tiếp tục', exact: true }).click();
   await expect(page).toHaveURL(/\/dang-nhap\?next=/);
@@ -163,11 +163,26 @@ test('guest login resumes the selected hotel and staff cannot submit customer bo
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   await expect(page).toHaveURL(selectedPath);
   await expect(page.getByLabel('Loại phòng', { exact: true })).toBeVisible();
-  await page.route('**/api/users/me', route => route.fulfill({ json: { ...user, role: 'STAFF', hotelId } }));
-  await page.reload();
-  await expect(page.getByText('Chức năng đặt phòng dành cho tài khoản khách hàng.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Gửi yêu cầu đặt phòng', exact: true })).toHaveCount(0);
 });
+
+for (const role of ['CUSTOMER', 'STAFF', 'MANAGER', 'ADMIN']) {
+  test(`${role} can choose a room and create a personal booking without submitting ownership or role`, async ({ page }) => {
+    await authenticate(page);
+    await page.route('**/api/users/me', route => route.fulfill({ json: { ...user, role, hotelId: role === 'STAFF' || role === 'MANAGER' ? otherHotelId : null } }));
+    await page.goto(selectedPath);
+    await fillBooking(page);
+    await page.getByRole('button', { name: 'Kiểm tra phòng trống', exact: true }).click();
+    await page.getByRole('radio', { name: /Phòng 101/ }).check();
+    const payload = page.waitForRequest(request => request.url().endsWith('/api/bookings') && request.method() === 'POST');
+    await page.getByRole('button', { name: 'Gửi yêu cầu đặt phòng', exact: true }).click();
+    const sent = await payload;
+    expect(sent.headers().authorization).toBe('Bearer booking-test-token');
+    expect(Object.keys(sent.postDataJSON()).sort()).toEqual(['endTime', 'guestCount', 'roomId', 'startTime']);
+    expect(sent.postDataJSON().roomId).toBe(roomId);
+    await expect(page.getByText('Chờ khách sạn duyệt', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Xem lịch sử đặt phòng', exact: true })).toHaveAttribute('href', '/lich-su-dat-phong');
+  });
+}
 
 test('availability from a different room type is rejected', async ({ page }) => {
   await authenticate(page);

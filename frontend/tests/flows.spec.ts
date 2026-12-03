@@ -107,6 +107,33 @@ test('login handles 401 without claiming a session and can retry', async ({ page
   await expect(page.getByText(user.fullName)).toBeVisible();
 });
 
+test('login displays the locked-account error without a session and can retry after reactivation', async ({ page }) => {
+  let locked = true;
+  let attempts = 0;
+  let profileReads = 0;
+  await page.route('**/api/auth/login', route => {
+    attempts++;
+    return locked
+      ? route.fulfill({ status: 403, json: { message: 'Tài khoản đã bị khóa' } })
+      : route.fulfill({ json: tokens });
+  });
+  await page.route('**/api/users/me', route => { profileReads++; return route.fulfill({ json: user }); });
+  await page.goto('/dang-nhap');
+  await fillLogin(page);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('Tài khoản đã bị khóa');
+  await expect(page).toHaveURL(/\/dang-nhap$/);
+  await expect(page.getByLabel('Tên đăng nhập', { exact: true })).toHaveValue('minhanh');
+  expect(await page.evaluate(() => sessionStorage.getItem('la-stay:session'))).toBeNull();
+  expect(profileReads).toBe(0);
+  expect(attempts).toBe(1);
+  locked = false;
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await expect(page.getByText(user.fullName)).toBeVisible();
+  expect(profileReads).toBe(1);
+  expect(attempts).toBe(2);
+});
+
 test('expired or revoked sessions return to guest with an actionable message', async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem('la-stay:session', JSON.stringify({ token: 'revoked-token', expiresAt: Date.now() + 60_000 })));
   await page.route('**/api/users/me', route => route.fulfill({ status: 401, json: { message: 'Token hết hạn' } }));

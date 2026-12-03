@@ -4,6 +4,7 @@ import type { User } from '../auth/api';
 
 export interface UserPageData { users: User[]; total: number }
 export type UserStatus = User['status'];
+export interface UserFilters { role?: User['role']; status?: UserStatus; hotelId?: string }
 
 export function parseUserPage(data: unknown, page: number): UserPageData {
   if (!isRecord(data) || !Array.isArray(data.users) || data.users.length > 10 ||
@@ -14,8 +15,14 @@ export function parseUserPage(data: unknown, page: number): UserPageData {
   return { users, total: data.total };
 }
 
-export async function getAllUsers(page: number, token: string, signal: AbortSignal): Promise<UserPageData> {
-  return parseUserPage(await request(`/users?page=${page}`, { token, signal }), page);
+export async function getAllUsers(page: number, token: string, signal: AbortSignal, filters: UserFilters = {}): Promise<UserPageData> {
+  const params = new URLSearchParams({ page: String(page) });
+  if (filters.role) params.set('role', filters.role);
+  if (filters.status) params.set('status', filters.status);
+  if (filters.hotelId) params.set('hotelId', filters.hotelId);
+  const result = parseUserPage(await request(`/users?${params}`, { token, signal }), page);
+  if (result.users.some(user => (filters.role && user.role !== filters.role) || (filters.status && user.status !== filters.status) || (filters.hotelId && user.hotelId !== filters.hotelId))) invalidResponse();
+  return result;
 }
 
 export async function updateUserStatusByAdmin(userId: string, status: UserStatus, token: string, signal: AbortSignal): Promise<string> {

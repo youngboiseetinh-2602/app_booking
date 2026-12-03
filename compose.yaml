@@ -1,0 +1,85 @@
+name: la-stay
+
+x-backend: &backend
+  image: ${BACKEND_IMAGE:-la-stay-backend}:${IMAGE_TAG:-local}
+  build:
+    context: ./backend
+    target: runtime
+  init: true
+  environment: &backend-environment
+    NODE_ENV: production
+    PORT: "3000"
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_USERNAME: ${DB_USERNAME:-hotel_booking}
+    DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env.docker}
+    DB_DATABASE: ${DB_DATABASE:-hotel_booking}
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET with at least 32 characters in .env.docker}
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-hotel_booking}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env.docker}
+      POSTGRES_DB: ${DB_DATABASE:-hotel_booking}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 12
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["node", "node_modules/typeorm/cli.js", "migration:run", "-d", "dist/database/data-source.js"]
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-la-stay-frontend}:${IMAGE_TAG:-local}
+    build:
+      context: ./frontend
+      target: runtime
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # Opt-in demo data; never runs during normal startup or delivery.
+  seed:
+    <<: *backend
+    profiles: [demo]
+    restart: "no"
+    environment:
+      <<: *backend-environment
+      NODE_ENV: development
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-Demo@123456}
+    command: ["node", "dist/database/seeds/seed.js"]
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:

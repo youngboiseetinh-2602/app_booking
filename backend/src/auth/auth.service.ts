@@ -1,4 +1,8 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { PasswordHasher } from '@nestjs/authentication';
 import { UserStatus } from '../common/enums/user-status.enum';
 import { User } from '../users/entities/user.entity';
@@ -22,8 +26,11 @@ export class AuthService {
       dto.password,
       user?.passwordHash,
     );
-    if (!user || user.status !== UserStatus.ACTIVE || !valid) {
+    if (user === null || !valid) {
       throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không đúng');
+    }
+    if (user.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException('Tài khoản đã bị khóa');
     }
     return this.authTokenProvider.issue(user);
   }
