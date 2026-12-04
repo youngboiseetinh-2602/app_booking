@@ -85,6 +85,30 @@ test('validates dates and retains the selected hotel when filtering', async ({ p
   expect(fixture.reads.at(-1)?.searchParams.get('hotelId')).toBe(hotelId);
 });
 
+for (const role of ['MANAGER', 'ADMIN']) {
+  test(`${role} applies today immediately while retaining the hotel and status`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-04T09:00:00Z'));
+    const fixture = await setup(page, role);
+    const path = role === 'ADMIN' ? adminPath : managerPath;
+    await page.goto(`${path}?page=2&status=PENDING`);
+    await page.getByRole('button', { name: 'Hôm nay', exact: true }).click();
+    const expected = await page.evaluate(() => {
+      const start = new Date('2026-12-04T00:00');
+      const end = new Date('2026-12-05T00:00');
+      return { start: start.toISOString(), end: end.toISOString() };
+    });
+    await expect.poll(() => fixture.reads.at(-1)?.searchParams.get('start')).toBe(expected.start);
+    expect(fixture.reads.at(-1)?.searchParams.get('end')).toBe(expected.end);
+    expect(fixture.reads.at(-1)?.searchParams.get('hotelId')).toBe(hotelId);
+    expect(fixture.reads.at(-1)?.searchParams.get('status')).toBe('PENDING');
+    expect(fixture.reads.at(-1)?.searchParams.get('page')).toBe('1');
+    expect(new URL(page.url()).pathname).toBe(path);
+    await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue('2026-12-04T00:00');
+    await expect(page.getByLabel('Ngày tạo đến', { exact: true })).toHaveValue('2026-12-05T00:00');
+    expect(fixture.writes).toEqual([]);
+  });
+}
+
 test('handles empty statistics, access errors, retries and invalid hotel responses', async ({ page }) => {
   await setup(page);
   await page.route('**/api/reports/bookings?*', route => route.fulfill({ status: 403, json: { message: 'Không được xem thống kê' } }));

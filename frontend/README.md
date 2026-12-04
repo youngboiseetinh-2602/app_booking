@@ -1,145 +1,88 @@
-# Frontend Hotel Booking — Lá Stay
+# Frontend — Lá Stay
 
-React + TypeScript + Vite. Hiện có trang chính `/`, chi tiết khách sạn và đánh giá `/khach-san/:hotelId`, đặt phòng `/dat-phong`, lịch sử đặt phòng `/lich-su-dat-phong`, đánh giá cá nhân `/danh-gia-cua-toi`, đăng nhập `/dang-nhap`, đăng ký `/dang-ky` và xem/chỉnh sửa thông tin tài khoản `/tai-khoan`.
+Giao diện React + TypeScript + Vite của ứng dụng đặt phòng theo giờ Lá Stay. Dự án sử dụng router, CSS và các thành phần dùng chung có sẵn trong mã nguồn; hỗ trợ desktop, tablet, điện thoại và bàn phím.
 
-Đây là nền tảng **nhiều khách sạn**, dùng chung tài khoản CUSTOMER. Trang chính khám phá các khách sạn; trang đặt phòng tìm và chọn khách sạn theo `id` riêng. Web responsive: điện thoại một cột, tablet hai cột, desktop ba cột. Đã có khu vực STAFF tại `/nhan-vien/booking`, `/nhan-vien/phong` và MANAGER tại `/quan-ly/khach-san`, `/quan-ly/phong`, `/quan-ly/nhan-vien`, giới hạn theo khách sạn được phân công. ADMIN quản trị khách sạn tại `/quan-tri/khach-san`, chi tiết từng khách sạn tại `/quan-tri/khach-san/:hotelId` và tài khoản tại `/quan-tri/nguoi-dung`.
+Hướng dẫn cài toàn bộ ứng dụng, database, seed, tài khoản demo và nghiệp vụ nằm trong [README chính](../README.md).
 
-## Chạy local
+## Chạy frontend
 
-Để chạy cả backend và frontend từ thư mục gốc dự án, dùng `npm.cmd run dev`. Lần cài mới, chạy `npm.cmd ci` rồi `npm.cmd run install:all` ở thư mục gốc trước. Nhấn `Ctrl+C` dừng cả hai.
+Từ **thư mục gốc**, chạy cả backend/frontend:
 
-Yêu cầu Node.js 22.12+ hoặc 24.x và npm. Chạy backend theo README ở gốc; địa chỉ mặc định `http://127.0.0.1:3000`.
+```powershell
+npm.cmd run dev
+```
 
-Từ thư mục `frontend`:
+Hoặc từ **thư mục `frontend`**, cài và chạy riêng:
 
 ```powershell
 npm.cmd ci
 npm.cmd run dev
 ```
 
-Mở `http://127.0.0.1:5173`. Vite chuyển `/api/*` đến backend và bỏ tiền tố `/api`. Backend chưa chạy thì giao diện báo lỗi và cho thử lại, không thay bằng dữ liệu giả.
+Mở **http://127.0.0.1:5173**. Các chức năng dữ liệu cần backend đang chạy và database đã migrate; giao diện báo lỗi/thử lại nếu API không khả dụng.
 
-Nếu backend ở địa chỉ khác, sao chép `.env.example` thành `.env.local`, sửa `BACKEND_URL` rồi khởi động lại Vite. Không điền secret vào `VITE_*` vì các biến này công khai trong trình duyệt. Cấu hình theo [tài liệu Vite proxy](https://vite.dev/config/server-options#server-proxy).
+## Cấu hình API
 
-## Chức năng hiện có
+Frontend gọi `/api/*`; Vite chuyển tiếp đến `http://127.0.0.1:3000` và bỏ tiền tố `/api`. Backend trực tiếp không có tiền tố này.
 
-- Phản hồi tương tác bằng animation nhẹ: hover/nhấn nút, mũi tên, thẻ khách sạn, sidebar/tab, chọn phòng, mở form/thông báo, dialog xác nhận và menu mobile. Hiệu ứng dùng chung CSS 160–220 ms, hỗ trợ `prefers-reduced-motion`, giữ điều hướng bàn phím/focus và chặn thao tác bên trong khi dialog đang đóng. Không thêm thư viện animation. Chi tiết ở [hệ thống giao diện](docs/DESIGN.md).
-- Đăng ký CUSTOMER; kiểm tra trường bắt buộc, độ dài, email và mật khẩu nhập lại. Điện thoại trống không gửi lên API. Không gửi `confirmPassword`, `role` hoặc `status`.
-- Đăng nhập, gọi `/users/me`, về trang chính; lưu token và hạn dùng trong `sessionStorage` của tab, không lưu mật khẩu. Reload khôi phục hồ sơ; hết hạn/401 trở về khách; đăng xuất xóa phiên trình duyệt. Backend chưa có API refresh/thu hồi token.
-- Tìm khách sạn qua `GET /hotels` và `GET /hotels/filter`; có phân trang, loading/empty/error/retry. Backend kết hợp OR theo tên/thành phố/địa chỉ; tối đa 10 dòng/trang, không tự suy ra tổng số khách sạn.
-- Header có thanh tìm kiếm cố định ở đầu mọi trang, kể cả trang tài khoản, đăng nhập, đăng ký và trang không tồn tại. Tìm theo tên/thành phố/địa chỉ chuyển tới `/dat-phong?q=...`. Danh sách hỗ trợ gợi ý thành phố và phân trang.
-- Trang `/dat-phong` còn có **form tìm kiếm riêng hiển thị thường trực dưới phần giới thiệu**, gồm đúng ba trường trong `HotelFilterDto`: `name` (Tên khách sạn, tối đa 150 ký tự), `city` (Thành phố, 100), `address` (Địa chỉ, 255). Form tự áp dụng sau 300 ms, có nút Tìm kiếm và Xóa bộ lọc; gọi `GET /hotels/filter` với từng field riêng và page, giữ quy tắc OR hiện có của BE. Phân trang giữ tiêu chí; đổi tiêu chí về trang 1. Thanh tìm kiếm nhanh trên header và form là hai phần riêng. `search=form` chỉ dùng trên URL frontend, không gửi vào API.
-- Tìm kiếm động: nhập từ khóa, chờ 300 ms để nhận tối đa 5 gợi ý khách sạn từ API. Mỗi gợi ý có tên, thành phố và địa chỉ; chọn để mở chi tiết đúng khách sạn. Trên danh sách `/dat-phong`, kết quả tự lọc khi gõ, xóa ô nhập trả về tất cả khách sạn. Trang khác chỉ hiện gợi ý cho tới khi chọn hoặc bấm Tìm/Enter. Hỗ trợ ↑/↓, Enter, Escape, bộ gõ IME, không có kết quả, lỗi/thử lại; hủy request cũ và giữ focus khi tự cập nhật URL. Lookup danh sách được dùng lại trong 2 giây để tránh gọi trùng giữa gợi ý và catalog; phòng trống/booking không dùng cache này.
-- `/dat-phong`: chọn khách sạn → loại phòng → giờ nhận/trả, số khách → kiểm tra phòng trống → chọn phòng → gửi yêu cầu. Tải khách sạn và loại phòng từ `GET /hotels/:hotelId` và `GET /hotels/:hotelId/room-types`; phòng trống từ `GET /bookings/room-types/:roomTypeId/availability` với `startTime`, `endTime` ISO có múi giờ.
-- Gửi `POST /bookings` với Bearer token và đúng bốn trường `roomId`, `guestCount`, `startTime`, `endTime`. CUSTOMER, STAFF, MANAGER và ADMIN đang hoạt động đều được đặt phòng cá nhân tại bất kỳ khách sạn có phòng khả dụng; khách chưa đăng nhập được dẫn qua đăng nhập rồi quay lại khách sạn đã chọn. Chủ booking lấy từ phiên đăng nhập, không gửi userId/role/hotelId trong body. Cả bốn vai trò có nút **Đặt phòng mới** tại lịch sử cá nhân. Đổi khách sạn/loại phòng/thời gian/số khách xóa kết quả phòng cũ; xử lý 409 bằng cách yêu cầu kiểm tra lại. Tạm tính theo số giờ làm tròn lên nhân giá/giờ; backend tính lại khi tạo. Chỉ báo gửi thành công khi API xác nhận, trạng thái chờ khách sạn duyệt; có liên kết xem lịch sử đặt phòng.
-- `/lich-su-dat-phong`: cả CUSTOMER/STAFF/MANAGER/ADMIN xem booking của chính mình qua `GET /bookings/me?page=...`; sidebar có mục riêng. Hiển thị khách sạn, phòng/loại phòng, giờ nhận/trả theo thiết bị, số khách, tổng tiền và trạng thái từ backend. Mở chi tiết để xem mã đơn, người đặt, ngày tạo, phí hủy đã ghi nhận và thời điểm hủy/từ chối. Phân trang 10 đơn/trang, không bịa tổng số; chỉ thông báo rỗng cho phản hồi 404 có đúng thông báo nghiệp vụ. Khách chưa đăng nhập có liên kết đăng nhập và quay lại trang lịch sử đã chọn.
-- Hủy booking cá nhân: mở dialog sẽ gọi `GET /bookings/:id/cancellation-quote` với Bearer token để lấy chính sách hiện tại của đúng khách sạn, mốc miễn phí và phí dự kiến theo giờ server. PENDING miễn phí; ACCEPT miễn phí nếu hủy trước giờ nhận phòng ít nhất `freeCancellationHours` (đúng mốc vẫn miễn phí), sau đó tính `cancellationFeePercent` trên tổng tiền đã ghi nhận. Không tự dùng mức 30% hoặc đồng hồ client để tính phí. Chỉ cho xác nhận sau khi quote hợp lệ; có tải/lỗi/thử lại và Giữ đặt phòng/Escape. PATCH hủy gửi duy nhất `expectedCancellationFee` từ quote; backend tự tính lại và trả 409 nếu số tiền đổi, không hủy và buộc người dùng xem lại/xác nhận lại. Không gửi userId, hotelId, tỷ lệ phí hoặc trạng thái. Sau thành công hiển thị phí thực tế từ response và tải lại danh sách; 403/404/409 cũng tải lại để đối chiếu. Lỗi kết nối/kết quả không xác định không tự gửi lại PATCH. Parser kiểm tra ID booking/khách sạn, thời điểm, tỷ lệ, số giờ và số tiền; dữ liệu sai không được xác nhận. Không đổi quyền hay schema; chưa có xử lý thu tiền/hoàn tiền.
-- Bấm vào thẻ khách sạn trên trang chính, danh sách đặt phòng hoặc gợi ý tìm kiếm để mở `/khach-san/:hotelId`. Trang chi tiết gọi `GET /hotels/:hotelId?page=1` → `HotelsController.getHotelDetail` → `HotelsService.getHotelDetail`. Hiển thị mô tả, địa chỉ, điện thoại, trạng thái và `roomTypes` (tên, mô tả, sức chứa, giá/giờ, trạng thái), hỗ trợ phân trang loại phòng theo `?page=...`, tải trực tiếp/reload/Back/Forward và xử lý loading/404/lỗi/thử lại. Kiểm tra khách sạn và loại phòng thuộc đúng `hotelId`. Khách sạn hoạt động có nút **Đặt phòng tại đây** dẫn tới `/dat-phong?hotelId=...`; thanh tìm kiếm chung luôn giữ trên đầu trang.
-- Mobile/tablet/desktop và bàn phím. Header hiện tên từ hồ sơ sau đăng nhập. Giao diện quản trị theo vai trò thuộc ngày 3.
-- Sau đăng nhập có sidebar: Khám phá, Đặt phòng, Lịch sử đặt phòng, Đánh giá của tôi, Thông tin tài khoản, Đăng xuất. Hiện tên đăng nhập và vai trò từ API. Desktop từ 1100 px cố định sidebar bên trái; màn hình nhỏ hơn dùng nút menu mở ngăn trượt. Chọn mục tự đóng menu; hỗ trợ Escape, focus bàn phím và khôi phục cuộn khi đóng hoặc chuyển sang desktop.
-- Trang chi tiết khách sạn có phần **Đánh giá khách sạn**: đọc công khai qua `GET /reviews/hotel/:hotelId?page=...`, hiển thị tên người viết, số sao 1–5 và nội dung. Phân trang riêng bằng `reviewPage` trên URL frontend, giữ tham số trang loại phòng `page`; hai tham số không bị lẫn khi điều hướng. Có loading, empty, lỗi/thử lại và làm mới; chỉ 404 có đúng thông báo không có đánh giá mới được coi là rỗng. Không suy ra điểm trung bình, tổng số bài hoặc nhãn đã lưu trú khi API chưa cung cấp.
-- Cả bốn vai trò đã đăng nhập được viết đánh giá theo quyền backend hiện có. Form chọn 1–5 sao bằng radio dùng được bằng bàn phím, nội dung bắt buộc và không toàn khoảng trắng. Gửi `POST /reviews/hotel/:hotelId` với Bearer token và đúng `comment`, `starRate`; không gửi userId/role/hotelId trong body. Thành công mới xóa form và tải lại danh sách. Lỗi giữ bản nháp; kết quả POST không xác định có cảnh báo kiểm tra đánh giá cá nhân để tránh tạo trùng, không tự gửi lại. Khách chưa đăng nhập được dẫn đi đăng nhập và trở lại đúng khách sạn, query và `#danh-gia`; URL trở lại chỉ chấp nhận các trang nội bộ được cho phép.
-- `/danh-gia-cua-toi`: đọc `GET /reviews/me?page=...`, phân trang 10 bài/trang và liên kết đúng khách sạn bằng `hotelId`, kể cả các khách sạn trùng tên. Chỉ tại danh sách cá nhân mới có nút **Chỉnh sửa đánh giá**; form điền sẵn, không lưu khi chưa thay đổi, gửi `PATCH /reviews/:reviewId` với `comment`, `starRate`, giữ bản nháp khi 400/403/404 và tải lại sau khi API xác nhận. Hủy chỉnh sửa bỏ bản nháp, trả focus về nút sửa và không gọi API. 401 xóa phiên theo cơ chế dùng chung. Backend vẫn kiểm tra tác giả; không dựa vào tên hiển thị để xác định quyền sửa. DTO đánh giá bổ sung `hotelId`; không đổi schema hay nghiệp vụ. Backend hiện chưa yêu cầu booking hoặc đã lưu trú để viết đánh giá, chưa có API xóa đánh giá.
-- Tại `/tai-khoan`, chọn **Chỉnh sửa thông tin** để đổi họ tên, email và số điện thoại, rồi **Lưu thay đổi**. Gửi `PATCH /users/me` với Bearer token và chỉ các trường đã thay đổi (`fullName`, `email`, `phone`). Xóa số điện thoại gửi `phone: null`. Không gửi ID, username, role, status, hotelId hoặc mật khẩu. Hồ sơ/header cập nhật từ response API sau khi lưu; lỗi giữ dữ liệu để sửa và thử lại; **Hủy chỉnh sửa** bỏ bản nháp.
+Nếu cần đổi địa chỉ backend, tạo `frontend/.env.local` từ [.env.example](.env.example), đặt `BACKEND_URL` rồi khởi động lại Vite. `BACKEND_URL` chỉ phục vụ proxy dev/preview. `VITE_API_BASE_URL` là địa chỉ API công khai khi build cho backend riêng; backend phải cho phép origin frontend qua CORS. Không đặt secret trong biến `VITE_*`.
 
-## Khu vực nhân viên STAFF
+## Các chức năng
 
-- Sidebar chỉ hiện **Booking khách sạn** và **Quản lý phòng** cho STAFF có khách sạn được phân công. Hai URL có kiểm tra phiên/vai trò/hotelId ngay cả khi nhập trực tiếp; khách có liên kết đăng nhập và quay lại đúng URL. MANAGER/ADMIN không tự kế thừa quyền STAFF trên hai màn hình này. Tên/địa chỉ/trạng thái khách sạn phụ trách lấy từ hồ sơ và API khách sạn; không chọn khách sạn tùy ý từ URL.
-- `/nhan-vien/booking`: gọi `GET /bookings/hotel` với Bearer token, chỉ gửi `page`, `status`, `start`, `end`. Phạm vi khách sạn do backend lấy từ người đăng nhập. Bộ lọc thời gian theo **ngày tạo đơn**, gồm mốc start và không gồm end; nhập theo giờ thiết bị, gửi ISO UTC có múi giờ. Phải có cả hai mốc và end sau start. Phân trang giữ bộ lọc; áp dụng/xóa về trang 1. Tổng số đơn theo `total` từ API, không suy ra doanh thu/thống kê khác. Có loading/empty/lỗi/thử lại và làm mới.
-- Danh sách booking có tên khách, phòng/loại phòng, nhận/trả, số khách, giá, trạng thái và phần chi tiết mở rộng. Chỉ PENDING có nút **Duyệt yêu cầu** / **Từ chối yêu cầu**; dialog xác nhận đặt focus ở Quay lại, hỗ trợ Escape và khóa gửi lặp khi đang xử lý. Gửi `PATCH /bookings/:id/status` với đúng `{ status: 'ACCEPT' | 'CANCEL' }`; STAFF từ chối đơn chờ duyệt không thu phí hủy. Thành công hoặc 403/404/409 đều tải lại dữ liệu. Lỗi kết nối/kết quả chưa xác định không tự gửi lại PATCH. Backend vẫn kiểm tra trạng thái, vai trò và đúng khách sạn trong transaction.
-- `/nhan-vien/phong`: lấy loại phòng từ `GET /hotels/:hotelId/room-types`, rồi phòng từ `GET /room-types/:roomTypeId?page=...`. Chỉ nhận loại phòng thuộc khách sạn phụ trách, phòng phải đúng roomTypeId; đổi loại phòng bỏ dữ liệu/bản nháp cũ và về trang 1. Bao gồm loại phòng tạm ngưng; có cảnh báo việc mở phòng không tự kích hoạt loại phòng. Phân trang 10 phòng/trang, không bịa tổng số; hỗ trợ URL/reload/Back.
-- Form cập nhật tên/trạng thái phòng gửi `PATCH /rooms/:roomId/status` với Bearer token và chỉ trường đã thay đổi. Tên bắt buộc, tối đa 50 ký tự; trạng thái chỉ ACTIVE/INACTIVE. Đổi trạng thái cần xác nhận; tạm ngưng không tự hủy booking đã có và trạng thái hoạt động không có nghĩa phòng trống. Không gửi hotelId, roomTypeId hoặc vai trò. Lưu thành công tải lại; lỗi giữ bản nháp; hủy chỉnh sửa bỏ bản nháp, trả focus, không gọi API. Có xử lý lỗi trùng tên/không có quyền/không còn phòng và hết phiên 401.
-- Tái sử dụng parser booking cho dữ liệu cá nhân và khách sạn, giữ kiểm tra chủ sở hữu ở lịch sử cá nhân. Parser STAFF từ chối dữ liệu sai cấu trúc, booking/loại phòng/phòng lẫn khách sạn hoặc roomType. Phần này không thay đổi API, policy, entity hoặc migration của backend.
+| Khu vực | Chức năng |
+| --- | --- |
+| Công khai | Khám phá/tìm khách sạn, xem chi tiết loại phòng và giá theo giờ, đọc đánh giá, tra phòng trống. |
+| Tài khoản | Đăng ký CUSTOMER, đăng nhập/đăng xuất, xem/sửa hồ sơ. Phiên lưu trong `sessionStorage`, xử lý hết hạn/401. |
+| Booking cá nhân | Chọn khách sạn, loại phòng, thời gian và số khách; chọn phòng trống, gửi yêu cầu, xem lịch sử, lấy báo giá hủy và xác nhận hủy. Cả bốn vai trò đều sử dụng được. |
+| Đánh giá | Viết đánh giá khách sạn, xem/sửa đánh giá cá nhân. |
+| STAFF | Xem/lọc booking khách sạn, duyệt/từ chối có xác nhận; cập nhật tên/trạng thái phòng. |
+| MANAGER | Sửa thông tin/chính sách khách sạn, tạo/sửa loại phòng, thêm một/nhiều phòng, tạo/bật/tắt STAFF, xem thống kê. |
+| ADMIN | Tạo/sửa khách sạn, tạo MANAGER, lọc/bật/tắt tài khoản và xem thống kê của khách sạn được chọn. |
 
-## Khu vực quản lý MANAGER
+Các route và quyền cụ thể xem [bảng trang giao diện](../README.md#các-trang-giao-diện) và [phân quyền](../README.md#chức-năng-và-phân-quyền).
 
-- Sidebar có ba mục **Khách sạn của tôi**, **Loại phòng & phòng**, **Nhân viên khách sạn** khi tài khoản là MANAGER có hotelId. Ba màn hình có kiểm tra vai trò khi truy cập trực tiếp; khách đăng nhập rồi trở về đúng trang/query. `hotelId` luôn lấy từ hồ sơ, không lấy từ query hoặc cho chọn khách sạn khác. ADMIN/STAFF/CUSTOMER không tự kế thừa quyền của khu vực này. Header quản lý luôn hiển thị khách sạn phụ trách từ API; response sai ID không được hiển thị.
-- `/quan-ly/khach-san` (hoặc `/quan-ly`): xem/sửa tên, địa chỉ, thành phố, điện thoại, mô tả, trạng thái và thông số chính sách. Gửi `PATCH /hotels/:hotelId/status` với chỉ trường thay đổi; xóa mô tả gửi null, số 0 được giữ đúng. Đổi trạng thái có xác nhận; tạm ngưng không tự hủy booking đã có. Sau thành công tải lại thông tin và tên khách sạn trên khung quản lý. Nội dung chính sách dùng số giờ và tỷ lệ riêng của khách sạn; các thay đổi áp dụng cho yêu cầu hủy được xử lý sau khi lưu, không sửa phí của booking đã hủy.
-- `/quan-ly/phong`: danh sách loại phòng từ `GET /hotels/:hotelId/room-types`, chọn loại phòng bằng roomTypeId trên URL. Tạo loại phòng qua `POST /room-types` với name/description/capacity/pricePerHour, không gửi hotelId/isActive. Giá theo giờ cho phép 0; giá/sức chứa phải nguyên trong giới hạn DTO. Sửa qua `PATCH /room-types/:roomTypeId`, chỉ gửi trường thay đổi, giữ null/0/false. Đổi isActive có xác nhận; dữ liệu được tải lại sau khi API xác nhận. Giá mới không thay tổng tiền của booking đã có.
-- MANAGER thêm một/nhiều phòng bằng các ô tên riêng: nút “Thêm phòng” mở ô đầu tiên, “Tạo phòng” thêm ô mới, có thể xóa từng ô và “Xác nhận” lưu cả danh sách. Mọi ô phải có tên; trim tên, kiểm tra trùng và giới hạn 50 ký tự trước khi gửi `POST /room-types/:roomTypeId/rooms` với mảng `{ name }`. Backend kiểm tra tên trùng trong toàn khách sạn; lỗi giữ danh sách để sửa. Danh sách/sửa phòng dùng lại `RoomInventory` và `RoomEditor` đã có; URL phân trang giữ `/quan-ly/phong`, không chuyển sang khu vực STAFF. Phòng phải thuộc đúng loại phòng và khách sạn; không mở thao tác cho roomTypeId ngoài danh sách được phân công.
-- `/quan-ly/nhan-vien`: `GET /users/staff?page=...` với Bearer token, chỉ gửi page. Hiển thị STAFF ACTIVE/INACTIVE cùng khách sạn, tổng từ API và phân trang 10 người/trang; hỗ trợ URL/reload/Back. Parser từ chối nhân viên khác khách sạn hoặc vai trò khác STAFF. Nút **Chỉnh sửa trạng thái** mở form điền sẵn, cho chọn **Đang hoạt động/Tạm khóa**, Lưu/Hủy và xác nhận trước khi gửi `PATCH /users/staff/:userId/status`. Body chỉ gồm `status`; backend giới hạn STAFF của đúng khách sạn. Chưa có API sửa hồ sơ, xóa hoặc đổi quyền nhân viên cho MANAGER.
-- Tạo nhân viên qua `POST /users/staff`, dùng validation đăng ký hiện có: username/fullName/email/password, phone tùy chọn, xác nhận mật khẩu chỉ ở frontend. Không gửi role/status/hotelId/confirmPassword; backend tự gán STAFF cho khách sạn của MANAGER. Thành công xóa form mật khẩu và tải lại danh sách; không lưu mật khẩu vào storage. Lỗi trùng tài khoản/email và lỗi quyền giữ bản nháp để sửa. Các form dùng chung cơ chế hủy request khi rời trang, chống gửi lặp, báo kết quả chưa xác định khi mất phản hồi và không tự gửi lại mutation.
+### Tìm kiếm khách sạn
 
-## Khu vực quản trị ADMIN
+Header có tìm kiếm và gợi ý khách sạn; trang `/dat-phong` có form riêng gồm `name`, `city`, `address`, tương ứng `HotelFilterDto`. Tự cập nhật sau 300 ms; backend kết hợp các trường theo OR. Đổi tiêu chí về trang 1; phân trang giữ bộ lọc. Hiện chưa hỗ trợ `minPrice`/`maxPrice`.
 
-### Quản lý người dùng
+### Booking STAFF và thống kê
 
-- Mục **Quản lý người dùng** trên sidebar dẫn tới `/quan-tri/nguoi-dung`, chỉ dành cho ADMIN đang hoạt động. Truy cập trực tiếp có kiểm tra phiên/vai trò; khách đăng nhập xong trở về đúng URL và trang danh sách. Các vai trò khác không tải dữ liệu ADMIN.
-- Danh sách lấy từ `GET /users?page=...`, hiển thị đủ CUSTOMER/STAFF/MANAGER/ADMIN, trạng thái, tên đăng nhập, họ tên, email và điện thoại. Tổng số và phân trang 10 người/trang lấy từ backend; có tải/lỗi/thử lại/rỗng, URL/reload/Back và làm mới.
-- Mỗi tài khoản có **Chỉnh sửa trạng thái**, dùng chung `UserManagementCard` và `UserStatusEditor` với MANAGER. ADMIN gửi `PATCH /users/:userId/status`, MANAGER dùng endpoint STAFF riêng; body chỉ có `status: ACTIVE | INACTIVE`. Không gửi thông tin hồ sơ, mật khẩu, role hoặc hotelId.
-- Form không lưu khi chưa thay đổi, xác nhận trước khi bật/tắt, giải thích tài khoản bị tắt không thể đăng nhập hoặc dùng phiên cũ. Hủy/quay lại trả focus, lỗi giữ trạng thái đã chọn, request đang chạy khóa nút để chống gửi lặp; kết quả không xác định không tự retry. Thành công mới báo và tải lại danh sách. Nếu ADMIN tắt tài khoản của chính mình, xác nhận nêu rõ ảnh hưởng và xóa phiên trình duyệt sau khi API thành công. Lỗi 401 xóa phiên theo cơ chế dùng chung.
+`BookingFilterForm` dùng chung cho `/nhan-vien/booking`, `/quan-ly/thong-ke` và `/quan-tri/khach-san/:hotelId/thong-ke`.
 
-### Quản trị khách sạn ADMIN
+- Lọc theo trạng thái và ngày tạo đơn `createdAt`; gồm mốc bắt đầu, không gồm mốc kết thúc. Nhập giờ thiết bị, gửi API dưới dạng ISO UTC.
+- **Hôm nay** tự điền 00:00 hôm nay → 00:00 ngày mai và áp dụng ngay, giữ trạng thái đang chọn, xóa lỗi ngày cũ và về trang 1. Khoảng ngày tính theo lịch của thiết bị, kể cả khi đổi tháng/năm hoặc chuyển giờ mùa hè.
+- Áp dụng/xóa và phân trang cập nhật URL; tải lại/Back khôi phục bộ lọc.
+- MANAGER/ADMIN chỉ xem thống kê; STAFF duyệt/từ chối trong trang công việc riêng. Số tổng hợp áp dụng toàn khoảng ngày và không phụ thuộc trạng thái/trang của danh sách chi tiết.
 
-- Sidebar có **Quản lý khách sạn** và **Quản lý người dùng**, kèm tab điều hướng. `/quan-tri` mở danh sách khách sạn. Chỉ ADMIN đang hoạt động mới tải màn hình quản trị; khách đăng nhập xong quay lại đúng URL, kể cả khách sạn cụ thể.
-- Danh sách gọi `GET /hotels?page=...`; tìm theo tên/thành phố/địa chỉ dùng `GET /hotels/filter` với ba điều kiện OR. Từ khóa tối đa 100 ký tự, 10 khách sạn/trang; giữ tìm kiếm khi phân trang/reload/Back, không tạo tổng số khi API không trả. Phân biệt khách sạn trùng tên bằng ID, thành phố và địa chỉ; bao gồm trạng thái ACTIVE/INACTIVE. Tải mới trực tiếp, không dùng cache của tìm kiếm công khai.
-- **Tạo khách sạn** gửi `POST /hotels` với tên, thành phố, địa chỉ, điện thoại, mô tả tùy chọn, số giờ miễn phí và tỷ lệ phí hủy. Không gửi ID/status; backend tạo ACTIVE. Giá trị 0 được giữ đúng. Thành công mới đóng form, tải lại danh sách và hiển thị liên kết tới đúng ID vừa tạo. Lỗi giữ bản nháp; không tự gửi lại khi kết quả chưa xác định.
-- Trang khách sạn hiển thị rõ thông tin và chính sách đang quản trị. **Chỉnh sửa khách sạn** dùng chung `HotelEditor` với MANAGER, gọi `PATCH /hotels/:hotelId/status`, chỉ gửi trường thay đổi; hỗ trợ `null`, 0 và xác nhận trước khi đổi trạng thái. ADMIN không dùng hotelId của hồ sơ, luôn dùng khách sạn được chọn trên route; kiểm tra ID phản hồi để tránh sai ngữ cảnh.
-- **Thêm quản lý khách sạn** gửi `POST /hotels/:hotelId/managers` với `RegisterDto`. Dùng chung form tài khoản với tạo STAFF, kiểm tra mật khẩu/nhập lại, giữ dữ liệu khi trùng username/email; không gửi confirmPassword/role/status/hotelId trong body. Mật khẩu không lưu storage và xóa khi đóng/thành công/chuyển khách sạn. Có liên kết xem MANAGER hoặc mọi tài khoản của đúng khách sạn.
-- Danh sách tài khoản có bộ lọc role/status/hotelId theo AND qua `GET /users`. Chọn khách sạn từ danh sách/trang quản trị rồi mở **Xem tài khoản khách sạn**; có tên/thành phố/địa chỉ để nhận biết phạm vi. Áp dụng/xóa bộ lọc về trang 1, phân trang/reload/Back giữ bộ lọc. URL sai không tải tài khoản; phản hồi nằm ngoài bộ lọc bị từ chối.
-- Giữ quyền backend hiện có: quản lý phòng/loại phòng là chức năng MANAGER/STAFF; không bổ sung quyền ADMIN, API xóa/đổi vai trò hoặc thống kê doanh thu. Các luồng ghi cần nghiệm thu với database thật.
+Các thao tác ghi có tải, lỗi, xác nhận phù hợp và chống gửi lặp. Khi mất phản hồi, giao diện không tự gửi lại yêu cầu ghi; dữ liệu được tải lại khi cần đối chiếu với backend.
 
-## Kiểm tra
+## Lệnh phát triển và kiểm tra
 
-### Thống kê booking
+Các lệnh sau chạy trong **thư mục `frontend`**:
 
-- MANAGER: mục **Thống kê booking** trong nhóm Quản lý khách sạn, đường dẫn `/quan-ly/thong-ke`; chỉ xem khách sạn phụ trách.
-- ADMIN: vào **Quản lý khách sạn → Thống kê booking** trên thẻ khách sạn, hoặc tab cùng tên trong trang khách sạn; đường dẫn `/quan-tri/khach-san/:hotelId/thong-ke`.
-- Gọi `GET /reports/bookings`. Có tổng booking, chờ duyệt, đã duyệt, đã hủy/từ chối và hết hạn. Các số tổng hợp theo khoảng ngày tạo, không phụ thuộc trang hoặc trạng thái lọc ở danh sách. Danh sách chi tiết có phân trang, ngày tạo/nhận/trả phòng, tổng tiền và phí hủy đã ghi nhận. Đây là màn hình chỉ xem; STAFF tiếp tục duyệt/từ chối ở khu vực công việc riêng.
-- Bộ lọc dùng giờ thiết bị và gửi ISO UTC, áp dụng/xóa về trang 1. Có loading, empty, lỗi/thử lại, làm mới và kiểm tra dữ liệu đúng khách sạn. Test `tests/reports.spec.ts` sử dụng API mô phỏng, gồm ADMIN/MANAGER, chặn CUSTOMER/STAFF, lọc, phân trang, lỗi và kích thước 375/768/1440 px; không thay thế nghiệm thu thủ công với tài khoản thật.
+| Lệnh | Công dụng |
+| --- | --- |
+| `npm.cmd run dev` | Vite tại cổng 5173 |
+| `npm.cmd run lint` | Kiểm tra ESLint |
+| `npm.cmd run typecheck` | Kiểm tra TypeScript |
+| `npm.cmd test` | Chạy toàn bộ Playwright |
+| `npm.cmd test -- tests/staff.spec.ts tests/reports.spec.ts` | Kiểm thử STAFF và thống kê, gồm nút Hôm nay |
+| `npm.cmd run build` | Kiểm tra TypeScript và build vào `dist/` |
+| `npm.cmd run preview` | Xem build tại cổng 4173 |
 
-### Các kiểm tra khác
+Playwright dùng Edge đã cài trên Windows; các hệ điều hành khác dùng Chromium, có thể cài bằng `npx playwright install chromium` trong thư mục này. Test tái sử dụng dev server ở cổng 5173 hoặc tự khởi động server khi chưa có.
 
-```powershell
-npm.cmd run lint
-npm.cmd run typecheck
-npm.cmd test
-npm.cmd run build
-npm.cmd run preview
-```
+Test giao diện sử dụng API mô phỏng để kiểm tra luồng, phân quyền, dữ liệu lỗi, phân trang và các kích thước màn hình. Chúng không xác nhận thao tác ghi trên PostgreSQL thật. Các test nút Hôm nay kiểm tra cả giờ địa phương khác UTC, chuyển năm, chuyển giờ mùa hè, giữ trạng thái và đặt lại phân trang.
 
-Playwright dùng Edge đã cài trên Windows. Ở môi trường khác, chạy `npx playwright install chromium` trước. Test tự khởi động và dừng dev server riêng khi chưa có server ở cổng 5173.
+## Build và triển khai
 
-Test dùng API mô phỏng theo DTO; dữ liệu test chỉ ở `tests/`. Bao gồm đăng ký, xác nhận mật khẩu, trùng tài khoản, đăng nhập sai/đúng, hồ sơ, giữ phiên, hết hạn, đăng xuất, tìm kiếm, phản hồi cũ, lỗi server/thử lại, phản hồi sai cấu trúc, trang chi tiết/reload/Back, phân trang, bàn phím/menu và responsive. Ảnh ở `test-results/`, báo cáo ở `playwright-report/` sau khi chạy; hai thư mục này không commit.
+`npm.cmd run build` tạo `dist/`. Muốn mở **http://127.0.0.1:4173**, cần chạy `npm.cmd run preview` sau khi build; chỉ chạy dev sẽ không mở cổng này.
 
-Đã chạy thử lệnh chung từ thư mục gốc: backend, frontend và `GET /api/hotels?page=1` qua proxy đều trả HTTP 200; đã kiểm tra dừng cả hai tiến trình. Luồng đăng ký/đăng nhập với database thật vẫn cần nghiệm thu: đăng ký → đăng nhập → xem tên trên header → tải lại → tìm khách sạn → đăng xuất; cùng lỗi trùng tài khoản và sai mật khẩu.
-
-Kết quả kiểm tra ngày 30/11/2026: `lint`, `typecheck` và `build` đạt; Playwright **71/71 ca đạt** trên Edge headless. Kiểm tra responsive 320/375/768/1440 px, tìm kiếm trên mọi trang, điều hướng, hồ sơ, đăng nhập, chi tiết khách sạn và đặt phòng. Trang chi tiết được kiểm tra URL trực tiếp/reload/Back, chọn đúng khách sạn dù trùng tên, phân trang loại phòng, 404/lỗi/thử lại, trạng thái tạm ngưng và từ chối dữ liệu phòng thuộc khách sạn khác. Kiểm tra booking đúng token/payload/múi giờ, số khách/thời gian, hết phòng, xung đột, đổi khách sạn và loại bỏ phòng thuộc loại phòng khác. Đã xem ảnh chụp desktop/mobile. Đã gọi GET với backend thật qua Vite proxy: 5 khách sạn; `GET /hotels/3a02e526-0630-4876-82e9-fa202bc89d27?page=1` trả chi tiết Ocean Pearl Hotel cùng 5 loại phòng; lần kiểm tra availability trước trả 4 phòng trống trong khoảng kiểm tra. POST booking và PATCH hồ sơ được kiểm tra bằng API mô phỏng; không tạo/sửa dữ liệu thật trong lần kiểm tra này. Trong môi trường Codex Windows này, build/test cần quyền chạy ngoài sandbox vì esbuild bị chặn đọc thư mục.
-
-Kết quả bổ sung ngày 01/12/2026 cho lịch sử/hủy đặt phòng: frontend `lint`, `typecheck`, `build` đạt; toàn bộ **97/97 ca Playwright đạt** (26 ca mới cho lịch sử/hủy), kiểm tra lại riêng 26 ca sau khi hoàn thiện ngày giờ cũng đạt. Đã xem ảnh desktop/mobile và kiểm tra 320/375/768/1440 px, đăng nhập quay lại trang lịch sử, cả bốn vai trò, phân trang/reload/Back, xác nhận hủy và khôi phục focus, chống gửi lặp, 403/404/409, hết phiên 401, dữ liệu sai/chủ đơn khác và mất phản hồi hủy. Backend `build`, TypeScript và ESLint cho bốn file thay đổi đạt; **98/98 ca booking service** và **105/105 ca tích hợp xác thực/API** đạt, gồm quyền sở hữu cho cả bốn vai trò. Các ca tích hợp dùng repository mô phỏng, Playwright dùng API mô phỏng; chưa tạo/hủy booking trong database thật ở lần này. Cần chạy backend có DTO mới (`hotelId`, `hotelName`) cùng frontend khi nghiệm thu thực tế.
-
-Kiểm tra phần đánh giá ngày 01/12/2026: frontend `lint`, `typecheck`, `build` đạt; toàn bộ **127/127 ca Playwright đạt**, gồm **30 ca mới cho đánh giá**. Backend `build` và ESLint trên bốn file thay đổi đạt; **35/35 ca review service** và **106/106 ca tích hợp API/xác thực** đạt. Đã xem ảnh trang khách sạn và trang chỉnh sửa đánh giá trên desktop/mobile; kiểm tra 320/375/768/1440 px, radio bằng bàn phím, nội dung dài và hiển thị chuỗi HTML dưới dạng text. Bao gồm luồng khách đọc công khai, đăng nhập quay lại đúng trang, cả bốn vai trò gửi bài, payload chỉ gồm comment/starRate, chỉnh sửa/hủy sửa, chống gửi lặp, lỗi giữ bản nháp, hết phiên, phân trang riêng, URL/reload/Back và sai ngữ cảnh khách sạn. Các kiểm tra dùng API/repository mô phỏng; chưa tạo/sửa đánh giá trên database thật. Backend khi chạy cần có trường `hotelId` mới trong DTO đánh giá.
-
-Kiểm tra phần STAFF ngày 02/12/2026: frontend `lint`, `typecheck`, `build` đạt; toàn bộ **165/165 ca Playwright đạt**, gồm **38 ca STAFF mới**. Backend hiện có được kiểm tra lại: **137/137 ca booking/room service** và **106/106 ca tích hợp API/xác thực đạt**, có kiểm tra vai trò, hotelId hiện tại và từ chối thao tác khách sạn khác. Đã xem ảnh desktop/mobile và kiểm tra 320/375/768/1440 px, menu theo vai trò, URL trực tiếp/đăng nhập quay lại, lọc ngày tạo/múi giờ, tổng số/phân trang/Back/reload, xác nhận duyệt/từ chối, kết quả mạng chưa xác định, scope dữ liệu, đổi loại phòng, cập nhật trường thay đổi, xác nhận trạng thái, giữ bản nháp khi 403/404/409 và hết phiên 401. Các test frontend/API dùng mô phỏng; chưa duyệt/từ chối booking hoặc cập nhật phòng trên database thật. Không thay đổi mã backend trong phần này.
-
-Kiểm tra phần MANAGER ngày 02/12/2026: frontend `lint`, `typecheck`, `build` đạt; toàn bộ **207/207 ca Playwright đạt**, gồm **42 ca MANAGER mới**. Kiểm tra lại backend: **116/116 ca tích hợp API/xác thực đạt**. Bao gồm phân quyền và phạm vi khách sạn, cập nhật từng trường, xác nhận trạng thái, tạo loại phòng/phòng/STAFF, danh sách nhân viên phân trang, lỗi giữ bản nháp, chống gửi lặp và hết phiên. Đã xem ảnh desktop/mobile và kiểm tra 320/375/768/1440 px. Các test dùng API/repository mô phỏng; chưa tạo/sửa dữ liệu trên database thật.
-
-Kiểm tra chỉnh sửa trạng thái ADMIN/MANAGER ngày 02/12/2026: `lint`, `typecheck`, `build` đạt; toàn bộ **243/243 ca Playwright đạt**, gồm **34 ca quản lý người dùng mới**. Đã kiểm tra tắt/bật, xác nhận/quay lại/hủy và focus, body chỉ có status với đúng endpoint/token từng vai trò, tải lại sau thành công, lỗi giữ bản nháp và không tự gửi lại, chống gửi trùng khi chờ, xử lý 401 và ADMIN tắt chính mình. Trang ADMIN được kiểm tra quyền/sidebar, đăng nhập quay lại, phân trang/reload/Back, dữ liệu sai và lỗi/rỗng/thử lại. Đã xem ảnh desktop/tablet/mobile; kiểm tra form và xác nhận ở 320/768/1440 px. API được mô phỏng; chưa thay đổi trạng thái tài khoản trên database thật trong lần kiểm tra này.
-
-Kiểm tra chính sách hủy khách sạn ngày 02/12/2026: frontend typecheck/lint/build đạt, **82/82 ca Playwright liên quan lịch sử/hủy và MANAGER đạt**; backend lint/build đạt, **409/409 ca Jest** và **130/130 ca tích hợp API/xác thực đạt**. Bao gồm miễn phí trước/đúng/sau mốc, số giờ/tỷ lệ khác nhau, giá trị 0 và 100%, làm tròn phí trên giá booking đã lưu, đổi chính sách hoặc vừa duyệt sau quote phải xác nhận lại, quyền sở hữu, không hủy lặp và không nhận chính sách giả từ client. Đã xem dialog trên desktop/mobile và kiểm tra 320/375/768/1440 px. Kiểm thử dùng API/repository mô phỏng, không hủy booking hoặc ghi dữ liệu thật; chưa thay thế nghiệm thu bằng Postman/database thật.
-
-Kiểm tra hoàn thiện ADMIN ngày 02/12/2026: frontend `lint`, `typecheck`, `build` đạt; toàn bộ **295/295 ca Playwright đạt**, gồm **39 ca ADMIN mới**. Backend **132/132 ca tích hợp API/xác thực đạt**. Đã xem ảnh desktop/mobile và kiểm tra 320/375/768/1440 px, phân quyền/đăng nhập quay lại, khách sạn trùng tên, tìm kiếm/phân trang/reload/Back, tạo khách sạn với 0/null, xác nhận thay đổi trạng thái, tạo MANAGER theo đúng ID khách sạn, dữ liệu sai/phạm vi khác, lọc tài khoản theo AND, 401/403/409, lỗi giữ bản nháp, chống gửi trùng và hủy khôi phục focus. Form STAFF và MANAGER dùng chung vẫn qua toàn bộ kiểm thử hồi quy. API/repository được mô phỏng; không chạy migration/seed hoặc ghi dữ liệu thật. Phần ADMIN dùng API và phân quyền hiện có, không sửa backend nghiệp vụ trong lần này.
-
-Kiểm tra mở quyền đặt phòng cho bốn vai trò ngày 02/12/2026: frontend `lint`, `typecheck`, `build` và backend `build`/ESLint cho các file thay đổi đạt; **56/56 ca Playwright đặt phòng/lịch sử**, **116/116 ca booking service** và **136/136 ca tích hợp API/xác thực đạt**. Xác minh CUSTOMER/STAFF/MANAGER/ADMIN tạo booking PENDING cho chính mình, STAFF/MANAGER đặt được ở khách sạn khác khách sạn phụ trách, tài khoản bị khóa/xóa hoặc chưa đăng nhập không tạo được booking. Payload vẫn chỉ có bốn trường được phép; backend giữ kiểm tra phòng hoạt động, thời gian, sức chứa, giá và lịch trùng. Kiểm thử dùng API/repository mô phỏng, không tạo booking trên database thật.
-
-Kiểm tra animation ngày 02/12/2026: frontend `lint`, `typecheck`, `build` đạt; toàn bộ **305/305 ca Playwright đạt**, gồm **6 ca mới** cho đóng dialog/menu, khôi phục focus, mở lại menu, chặn thao tác khi đang đóng, chuyển trang trong lúc đóng và chế độ giảm chuyển động. Đã xem ảnh hover thẻ khách sạn, dialog desktop và menu mobile 375 px; bộ hồi quy kiểm tra các màn hình ở 320/375/768/1440 px. Các luồng nghiệp vụ dùng API mô phỏng; không ghi dữ liệu thật hoặc thay đổi backend trong phần animation.
-
-## Bản build
-
-Build tạo `dist/`. Preview local ở `http://127.0.0.1:4173`, có proxy backend. Hosting tĩnh cần fallback về `index.html` cho URL SPA và reverse proxy `/api`; hoặc build với `VITE_API_BASE_URL` trỏ tới backend cho phép CORS. Bản build tĩnh không chứa Vite proxy.
+Hosting tĩnh cần fallback về `index.html` cho route SPA và reverse proxy `/api`, hoặc build với `VITE_API_BASE_URL` và cấu hình CORS tương ứng. Bản build không chứa Vite proxy. Docker dùng Nginx để phục vụ frontend và proxy API; xem [hướng dẫn Docker](../README.md#chạy-bằng-docker).
 
 ## Tài liệu và tài nguyên
 
-- [Kế hoạch 3 ngày](ROADMAP.md).
-- [Hệ thống giao diện](docs/DESIGN.md).
-- [Quy tắc frontend](AGENTS.md), 5 skill trong `.agents/skills/`.
-- Ảnh phòng nghỉ minh họa từ [Unsplash](https://images.unsplash.com/photo-1611892440504-42a792e24d32), lưu tại `public/images/stay.jpg`; không dùng để nhận diện khách sạn trong API.
-
-## Codex + ReactJS Markdown starter pack
-
-1. Extract this ZIP into the React repository root, next to package.json. Ensure the hidden `.agents` folder is copied too.
-2. If AGENTS.md already exists, merge the rules rather than replacing existing project guidance.
-3. Open the repository in Codex. Ask it to read AGENTS.md and the relevant skills. In supported Codex interfaces you can also explicitly mention skills using `$`.
-4. Example: `Read AGENTS.md. Use frontend-design, ui-ux-react and react-best-practices to implement the requested screen. Review with web-design-guidelines and run project checks.`
-
-The five skills are standalone custom versions for React SPA projects. They are not the full upstream packages. See SOURCES.md for original repositories. No npm or Python dependencies are needed merely to read these Markdown files.
+- [Quy ước frontend](AGENTS.md).
+- [Thiết kế giao diện](docs/DESIGN.md).
+- [Kế hoạch frontend](ROADMAP.md).
+- Ảnh phòng minh họa lưu ở `public/images/stay.jpg`, nguồn [Unsplash](https://images.unsplash.com/photo-1611892440504-42a792e24d32); không đại diện ảnh thật của từng khách sạn trong database.
