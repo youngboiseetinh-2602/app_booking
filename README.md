@@ -1,126 +1,87 @@
 # Lá Stay — Hotel Booking App
 
-Ứng dụng đặt phòng cho nhiều khách sạn, hỗ trợ tìm phòng theo giờ, gửi yêu cầu đặt phòng, theo dõi booking, đánh giá và quản lý hoạt động khách sạn.
+Lá Stay là ứng dụng đặt phòng theo giờ cho nhiều khách sạn. Khách hàng có thể tìm khách sạn, tra phòng trống, gửi yêu cầu đặt phòng, theo dõi booking và viết đánh giá. Nhân viên xử lý booking; quản lý vận hành khách sạn, phòng và nhân sự; quản trị viên quản lý khách sạn và tài khoản toàn hệ thống.
 
-Hệ thống có bốn vai trò: **CUSTOMER, STAFF, MANAGER và ADMIN**. Cả bốn vai trò đều có thể đặt phòng cá nhân tại bất kỳ khách sạn có phòng khả dụng sau khi đăng nhập bằng tài khoản đang hoạt động.
+## Mục lục
 
-## Công nghệ
+- [Công nghệ và cấu trúc](#công-nghệ-và-cấu-trúc)
+- [Chức năng và phân quyền](#chức-năng-và-phân-quyền)
+- [Cài đặt và chạy local](#cài-đặt-và-chạy-local)
+- [Migration, seed và tài khoản demo](#migration-seed-và-tài-khoản-demo)
+- [Nghiệp vụ](#nghiệp-vụ)
+- [Các trang giao diện](#các-trang-giao-diện)
+- [API chính](#api-chính)
+- [Các lệnh thường dùng và kiểm thử](#các-lệnh-thường-dùng-và-kiểm-thử)
+- [Chạy bằng Docker](#chạy-bằng-docker)
+- [Docker delivery qua GitHub Actions](#docker-delivery-qua-github-actions)
+- [Xử lý lỗi thường gặp](#xử-lý-lỗi-thường-gặp)
+- [Phạm vi phiên bản v1](#phạm-vi-phiên-bản-v1)
+
+## Công nghệ và cấu trúc
 
 | Thành phần | Công nghệ |
 | --- | --- |
-| Giao diện | React, TypeScript, Vite |
-| Backend | NestJS, TypeORM, TypeScript |
+| Frontend | React, TypeScript, Vite; CSS và router riêng của dự án |
+| Backend | NestJS, TypeScript, TypeORM |
 | Database | PostgreSQL |
-| Xác thực và phân quyền | JWT, PasswordHasher, AuthenticationContext, policy theo vai trò và khách sạn |
+| Xác thực, phân quyền | JWT, PasswordHasher, AuthenticationContext, policy theo vai trò/khách sạn |
 | Kiểm thử | Jest, Supertest, Playwright |
-| Chạy đồng thời | concurrently |
-
-## Chức năng
-
-### Chức năng chung
-
-- Xem, tìm kiếm và lọc khách sạn theo tên, thành phố, địa chỉ; xem chi tiết khách sạn và loại phòng.
-- Đăng ký tài khoản CUSTOMER, đăng nhập, đăng xuất; xem/sửa họ tên, email, số điện thoại.
-- Chọn khách sạn, loại phòng, thời gian nhận/trả, số khách; kiểm tra phòng trống và gửi yêu cầu đặt phòng.
-- Xem lịch sử, chi tiết booking cá nhân; xem phí hủy dự kiến và xác nhận hủy.
-- Xem/viết đánh giá khách sạn, xem và chỉnh sửa đánh giá của chính mình.
-- Giao diện dùng được trên điện thoại, tablet và desktop; có phân trang, thông báo lỗi và thử lại.
-
-Khách chưa đăng nhập có thể tìm khách sạn, xem thông tin, đánh giá và tra phòng trống. Đặt phòng, viết đánh giá và quản lý dữ liệu cá nhân yêu cầu đăng nhập.
-
-### Chức năng theo vai trò
-
-| Vai trò | Chức năng |
-| --- | --- |
-| **CUSTOMER** | Các chức năng chung dành cho tài khoản đăng nhập: đặt phòng, quản lý booking/đánh giá cá nhân, cập nhật hồ sơ. |
-| **STAFF** | Các chức năng chung; xem/lọc booking của khách sạn phụ trách, duyệt hoặc từ chối booking đang chờ; cập nhật tên/trạng thái phòng trong khách sạn. |
-| **MANAGER** | Các chức năng chung; sửa thông tin/trạng thái/chính sách hủy khách sạn phụ trách; tạo/sửa loại phòng, thêm và cập nhật phòng; xem danh sách nhân viên có phân trang, tạo STAFF và bật/tắt tài khoản STAFF thuộc khách sạn. |
-| **ADMIN** | Các chức năng chung; tìm/tạo/sửa khách sạn toàn hệ thống; tạo MANAGER cho khách sạn được chọn; xem/lọc tài khoản theo vai trò, trạng thái, khách sạn và bật/tắt tài khoản. |
-
-STAFF và MANAGER được gắn với một khách sạn; phạm vi quản trị lấy từ tài khoản trên server. Quyền đặt phòng cá nhân áp dụng cho cả bốn vai trò. Quyền duyệt booking, quản lý phòng và quản lý nhân viên được kiểm tra riêng theo bảng trên.
-
-### Các trang chính
-
-| Đường dẫn | Nội dung |
-| --- | --- |
-| `/` | Trang khám phá khách sạn |
-| `/dang-ky`, `/dang-nhap` | Đăng ký, đăng nhập |
-| `/khach-san/:hotelId` | Chi tiết khách sạn, loại phòng và đánh giá |
-| `/dat-phong` | Tìm khách sạn và đặt phòng |
-| `/lich-su-dat-phong` | Booking cá nhân và hủy booking |
-| `/danh-gia-cua-toi` | Đánh giá cá nhân |
-| `/tai-khoan` | Hồ sơ cá nhân |
-| `/nhan-vien/booking`, `/nhan-vien/phong` | Công việc STAFF |
-| `/quan-ly/khach-san`, `/quan-ly/phong`, `/quan-ly/nhan-vien` | Công việc MANAGER |
-| `/quan-tri/khach-san` | Danh sách và tạo khách sạn cho ADMIN |
-| `/quan-tri/khach-san/:hotelId` | Sửa khách sạn và thêm MANAGER |
-| `/quan-tri/nguoi-dung` | Danh sách, bộ lọc và trạng thái tài khoản |
-
-## Nghiệp vụ đặt phòng
-
-- Booking mới có trạng thái **PENDING**, chờ STAFF của khách sạn duyệt **ACCEPT** hoặc từ chối **CANCEL**.
-- Chủ booking được xác định từ phiên đăng nhập; client chỉ gửi `roomId`, `guestCount`, `startTime`, `endTime`.
-- Backend kiểm tra phòng/loại phòng/khách sạn đang hoạt động, giờ nhận phòng ở tương lai, giờ trả sau giờ nhận, sức chứa và lịch trùng.
-- Tra phòng trống dùng một SELECT có `NOT EXISTS` để loại phòng có booking PENDING/ACCEPT trùng giờ; không gọi kiểm tra booking riêng cho từng phòng. Hai khoảng chỉ chạm mốc nhận/trả được phép. Bao gồm kiểm tra loại phòng và khách sạn, luồng hợp lệ dùng 3 truy vấn dù có nhiều phòng. Khi tạo booking vẫn khóa phòng và kiểm tra lại trong transaction.
-- Tổng tiền = số giờ sử dụng **làm tròn lên** × giá theo giờ. Giá được server tính và lưu khi đặt.
-- Tạo booking, duyệt và hủy dùng transaction/khóa bản ghi để kiểm tra dữ liệu khi xử lý.
-- Booking **PENDING hoặc ACCEPT** tự chuyển sang **EXPIRED** khi đã qua giờ trả phòng (`endTime < giờ hiện tại của PostgreSQL`). Tác vụ chạy nền khi backend khởi động và mỗi 60 giây; không cần gọi API. Đúng mốc `endTime` chưa hết hạn, sau mốc đó trạng thái được cập nhật ở lượt quét tiếp theo. Booking CANCEL/EXPIRED và booking chưa qua giờ trả phòng giữ nguyên; không tính thêm phí hoặc sửa tổng tiền.
-- Duyệt/từ chối, xem phí hủy và hủy booking đã quá giờ trả phòng trả 409 ngay cả khi lượt quét nền chưa chạy. Khởi động lại backend sẽ quét bù các booking quá hạn trong thời gian tắt; khi backend tắt thì tác vụ cũng dừng. Giao diện đã hỗ trợ nhãn **Hết hạn**, xem được trạng thái mới sau khi làm mới/tải lại danh sách.
-
-### Phí hủy
-
-| Trường hợp | Phí hủy |
-| --- | --- |
-| Chủ booking hủy đơn PENDING | Miễn phí |
-| STAFF từ chối đơn PENDING | Miễn phí |
-| Hủy đơn ACCEPT trước hoặc đúng hạn miễn phí | Miễn phí |
-| Hủy đơn ACCEPT sau hạn miễn phí | Tổng tiền đã lưu × tỷ lệ phí hủy của khách sạn, làm tròn số nguyên |
-
-Hạn miễn phí = giờ nhận phòng − `freeCancellationHours`. Tỷ lệ phí là `cancellationFeePercent` của khách sạn tại thời điểm xử lý hủy.
-
-Ví dụ: nhận phòng lúc 14:00 ngày 10/12, hạn miễn phí 24 giờ, phí 30%, tổng tiền 1.000.000đ. Hủy trước hoặc đúng 14:00 ngày 09/12 miễn phí; sau đó phí là 300.000đ.
-
-Giao diện lấy phí dự kiến từ API trước khi khách xác nhận. Backend tính lại khi hủy; nếu phí thay đổi, trả lỗi 409 để khách xem và xác nhận lại. Chính sách mới áp dụng cho các yêu cầu hủy sau khi lưu, kể cả booking đã đặt trước đó; phí của booking đã hủy được giữ nguyên.
-
-Hiện chỉ ghi nhận phí hủy vào booking, chưa có cổng thu tiền hoặc hoàn tiền.
-
-## Cấu trúc dự án
+| Chạy và triển khai | concurrently, Docker Compose, Nginx, GitHub Actions, GHCR |
 
 ```text
-app_booking/                       # Trong workspace hiện tại: TypeScript_core/assigment/
-├── package.json                   # Lệnh chạy chung backend + frontend
+app_booking/
+├── package.json                 # Các lệnh chạy chung
 ├── backend/
 │   ├── src/
-│   │   ├── auth/                  # Đăng nhập, JWT và xác thực tài khoản
-│   │   ├── authorization/         # Policy phân quyền
-│   │   ├── users/                 # Hồ sơ, nhân viên và quản lý tài khoản
-│   │   ├── hotels/                # Khách sạn và chính sách hủy
-│   │   ├── room-types/            # Loại phòng, sức chứa, giá theo giờ
-│   │   ├── rooms/                 # Phòng
-│   │   ├── bookings/              # Đặt phòng, duyệt, lịch sử và hủy
-│   │   ├── reviews/               # Đánh giá
-│   │   ├── common/                # Enum, DTO, validator, pipe, exception filter
-│   │   ├── config/                # Cấu hình database
-│   │   └── database/              # DataSource, migration, seed
-│   └── test/                      # Kiểm thử tích hợp API
-└── frontend/
-    ├── src/components/            # Header, sidebar, form dùng chung
-    ├── src/features/              # Màn hình theo chức năng và vai trò
-    ├── src/lib/                   # HTTP, router và tiện ích
-    └── tests/                     # Kiểm thử giao diện Playwright
+│   │   ├── auth/                # Đăng nhập và JWT
+│   │   ├── authorization/       # Guard và policy
+│   │   ├── users/               # Tài khoản và nhân sự
+│   │   ├── hotels/              # Khách sạn và chính sách hủy
+│   │   ├── room-types/          # Loại phòng, sức chứa và giá theo giờ
+│   │   ├── rooms/               # Phòng của từng loại phòng
+│   │   ├── bookings/            # Đặt phòng, duyệt, hủy và tự hết hạn
+│   │   ├── reports/             # Thống kê booking
+│   │   ├── reviews/             # Đánh giá khách sạn
+│   │   ├── common/              # DTO, validation, enum và xử lý lỗi
+│   │   └── database/            # DataSource, migration và seed
+│   └── test/                    # Kiểm thử API
+├── frontend/
+│   ├── src/components/          # Thành phần giao diện dùng chung
+│   ├── src/features/            # Các chức năng theo vai trò
+│   ├── src/lib/                 # HTTP, router và tiện ích
+│   ├── public/                  # Tài nguyên tĩnh
+│   └── tests/                   # Kiểm thử Playwright
+├── compose.yaml                 # Build và chạy toàn bộ ứng dụng
+├── compose.delivery.yaml        # Chạy image đã xuất bản lên GHCR
+└── .github/workflows/           # Kiểm tra Docker và xuất bản image
 ```
+
+Quan hệ dữ liệu chính: một khách sạn có nhiều loại phòng; mỗi loại phòng có nhiều phòng. Booking gắn với người đặt và một phòng cụ thể. STAFF/MANAGER gắn với khách sạn được phân công; đánh giá gắn với tác giả và khách sạn.
+
+## Chức năng và phân quyền
+
+Khách chưa đăng nhập có thể tìm khách sạn, xem loại phòng/giá, đọc đánh giá và tra phòng trống. Đăng ký công khai luôn tạo tài khoản CUSTOMER.
+
+| Vai trò | Quyền sử dụng |
+| --- | --- |
+| CUSTOMER | Đặt phòng, xem/hủy booking cá nhân, viết/sửa đánh giá cá nhân, xem/sửa hồ sơ. |
+| STAFF | Các chức năng cá nhân; xem/lọc booking của khách sạn phụ trách, duyệt/từ chối booking PENDING, cập nhật tên và trạng thái phòng. |
+| MANAGER | Các chức năng cá nhân; sửa thông tin/chính sách khách sạn phụ trách, tạo/sửa loại phòng, thêm/sửa phòng, tạo STAFF và bật/tắt tài khoản STAFF, xem thống kê booking của khách sạn. |
+| ADMIN | Các chức năng cá nhân; tạo/sửa khách sạn, tạo MANAGER, lọc và bật/tắt tài khoản toàn hệ thống, xem thống kê booking theo khách sạn được chọn. |
+
+Cả bốn vai trò đang hoạt động đều có thể đặt phòng cá nhân tại bất kỳ khách sạn có phòng khả dụng. Quyền quản trị và xử lý booking được kiểm tra riêng ở backend; ADMIN/MANAGER không có quyền duyệt booking thay STAFF.
 
 ## Cài đặt và chạy local
 
-### 1. Yêu cầu
+### 1. Chuẩn bị
 
-- Node.js **22.12+ hoặc 24.x** và npm.
-- PostgreSQL đang chạy, có tài khoản kết nối và database cho ứng dụng.
-- Microsoft Edge để chạy Playwright trên Windows; cấu hình hiện tại dùng Chromium trên hệ điều hành khác.
+- Node.js **22.12+ hoặc 24.x**, npm và Git.
+- PostgreSQL đang chạy, có tài khoản được phép truy cập database ứng dụng. Docker của dự án dùng PostgreSQL 17.
+- Microsoft Edge trên Windows nếu chạy kiểm thử giao diện; các hệ điều hành khác dùng Chromium.
 
-Các lệnh dưới đây chạy bằng **PowerShell tại thư mục gốc dự án**, nơi có `package.json`, `backend/` và `frontend/`. Trong workspace hiện tại, đó là `TypeScript_core/assigment`, không phải `TypeScript_core`. Dùng `npm.cmd` để tránh lỗi PowerShell chặn `npm.ps1`; trên shell khác có thể dùng `npm`.
+Các lệnh dưới đây chạy bằng **PowerShell tại thư mục gốc dự án**, nơi có `package.json`, `backend/` và `frontend/`. Với workspace hiện tại, đó là `TypeScript_core/assigment`. Dùng `npm.cmd` để tránh PowerShell chặn `npm.ps1`; trên shell khác có thể dùng `npm`.
 
-### 2. Cài thư viện
+### 2. Lấy mã nguồn và cài dependencies
 
 Nếu chưa có mã nguồn:
 
@@ -129,18 +90,18 @@ git clone https://github.com/youngboiseetinh-2602/app_booking.git
 cd app_booking
 ```
 
-Tại thư mục gốc dự án:
+Cài dependencies từ các lockfile:
 
 ```powershell
 npm.cmd ci
 npm.cmd run install:all
 ```
 
-Lệnh đầu cài công cụ chạy chung; lệnh thứ hai cài dependencies của backend và frontend từ lockfile.
+Lệnh đầu cài công cụ tại gốc; `install:all` chạy `npm ci` lần lượt cho backend và frontend.
 
 ### 3. Cấu hình môi trường
 
-Tạo file cấu hình từ mẫu nếu chưa có:
+Tạo file cấu hình nếu chưa có:
 
 ```powershell
 if (-not (Test-Path backend/.env)) {
@@ -148,119 +109,245 @@ if (-not (Test-Path backend/.env)) {
 }
 ```
 
-Điền thông tin PostgreSQL và khóa JWT trong `backend/.env` (xem [file mẫu](backend/.env.example)):
+Điền các giá trị trong `backend/.env`:
 
-| Biến | Ý nghĩa |
+| Biến | Nội dung |
 | --- | --- |
-| `PORT` | Cổng backend, mặc định 3000 |
-| `DB_HOST` | Địa chỉ PostgreSQL |
-| `DB_PORT` | Cổng PostgreSQL, thường là 5432 |
-| `DB_USERNAME` | Tài khoản database |
-| `DB_PASSWORD` | Mật khẩu database |
-| `DB_DATABASE` | Tên database, ví dụ hotel_booking |
+| `PORT` | Cổng backend, mặc định `3000` |
+| `DB_HOST` | Host PostgreSQL, ví dụ `localhost` |
+| `DB_PORT` | Cổng PostgreSQL, thường là `5432` |
+| `DB_USERNAME` | Tài khoản PostgreSQL |
+| `DB_PASSWORD` | Mật khẩu PostgreSQL |
+| `DB_DATABASE` | Database ứng dụng, ví dụ `hotel_booking` |
 | `JWT_SECRET` | Khóa JWT ngẫu nhiên, ít nhất 32 ký tự |
-| `SEED_USER_PASSWORD` | Tùy chọn; mật khẩu cho tài khoản demo được tạo mới khi seed, mặc định `Demo@123456` |
+| `SEED_USER_PASSWORD` | Tùy chọn; mật khẩu cho tài khoản demo tạo mới, mặc định `Demo@123456` |
 
-Có thể tạo khóa JWT bằng lệnh sau, rồi điền kết quả vào `JWT_SECRET`:
+Tạo khóa JWT rồi chép kết quả vào `JWT_SECRET`:
 
 ```powershell
 node -e "console.log(require('node:crypto').randomBytes(64).toString('hex'))"
 ```
 
-Nếu backend dùng địa chỉ khác mặc định, tạo `frontend/.env.local` từ [frontend/.env.example](frontend/.env.example) và sửa `BACKEND_URL`. Không lưu secret vào biến `VITE_*` vì các biến này được đưa vào mã frontend. Các file `.env` riêng không đưa lên Git.
+Frontend mặc định chuyển tiếp `/api/*` đến `http://127.0.0.1:3000`. Nếu backend ở địa chỉ khác, tạo `frontend/.env.local` từ [file mẫu](frontend/.env.example), sửa `BACKEND_URL` và khởi động lại Vite. Các biến `VITE_*` công khai trong mã trình duyệt, vì vậy không dùng để lưu secret. Các file môi trường riêng không đưa lên Git.
 
-### 4. Tạo database, chạy migration và seed
+### 4. Tạo database và dữ liệu ban đầu
 
-Nếu chưa có database, chạy trong PostgreSQL hoặc pgAdmin:
+Chạy SQL sau trong pgAdmin hoặc công cụ PostgreSQL bằng tài khoản có quyền tạo database:
 
 ```sql
 CREATE DATABASE hotel_booking;
 ```
 
-Sau khi tên database và thông tin kết nối trong `backend/.env` đã đúng, chạy migration và seed trong một bước:
+Đặt `DB_DATABASE` khớp với tên vừa tạo, sau đó chạy tại gốc dự án:
 
 ```powershell
 npm.cmd run db:setup
 ```
 
-`db:setup` chạy migration trước, chỉ chạy seed khi migration thành công. Backend không tự đồng bộ schema hoặc chạy migration khi khởi động. Các migration hiện có khởi tạo schema, bổ sung vai trò/ràng buộc khách sạn cho MANAGER và thêm index phục vụ tra phòng trống.
+Lệnh chạy migration trước, sau đó mới seed dữ liệu mẫu. Xem [chi tiết migration và seed](#migration-seed-và-tài-khoản-demo) để biết dữ liệu được tạo và cách chạy riêng.
 
-Database đã có dữ liệu chỉ cần chạy `npm.cmd --prefix backend run migration:run` để áp dụng migration mới `AddBookingOverlapIndexes1795592558770`: index `bookings(roomId, status, startTime, endTime)` và `rooms(roomTypeId, status)`. Không cần chạy seed lại để tối ưu truy vấn. Hiệu năng thực tế cần đo bằng `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL sau khi áp dụng migration.
-
-Nếu database đã chạy migration và chỉ cần bổ sung dữ liệu mẫu:
-
-```powershell
-npm.cmd --prefix backend run seed
-```
-
-Bộ seed gồm **5 khách sạn, 25 loại phòng, 100 phòng và 4 tài khoản demo**, chỉ thêm dữ liệu còn thiếu trong một transaction. Seed không tạo Booking hoặc Review. Dữ liệu demo dùng cho môi trường phát triển; lệnh seed bị chặn khi `NODE_ENV=production`.
-
-### 5. Chạy ứng dụng
+### 5. Chạy giao diện và API
 
 ```powershell
 npm.cmd run dev
 ```
 
-| Thành phần | Địa chỉ mặc định |
-| --- | --- |
-| Frontend | http://127.0.0.1:5173 |
-| Backend API | http://127.0.0.1:3000 |
-| Xem thử frontend sau khi build | http://127.0.0.1:4173 |
+Mở **http://127.0.0.1:5173** để xem giao diện và giữ terminal đang chạy. Nhấn **Ctrl+C** để dừng cả frontend/backend. Nếu một tiến trình kết thúc, `concurrently` dừng tiến trình còn lại. Lệnh `dev` không tự tạo database, chạy migration hoặc seed.
 
-Lệnh `dev` chạy đồng thời NestJS và Vite, có nhãn log riêng. Nhấn **Ctrl+C** để dừng cả hai; nếu một tiến trình kết thúc, tiến trình còn lại cũng dừng. Lệnh này không tự tạo database, chạy migration hoặc seed.
-
-Frontend gọi `/api/*`; Vite chuyển tiếp sang backend và bỏ tiền tố `/api`. Khi gọi backend trực tiếp bằng Postman, dùng đường dẫn không có tiền tố này, ví dụ `http://127.0.0.1:3000/auth/login`.
-
-### 6. Đăng nhập bằng tài khoản demo
-
-Sau khi chạy `db:setup` hoặc `seed` trên database mới, có sẵn:
-
-| Username | Vai trò | Khách sạn phụ trách |
+| Chế độ | URL mặc định | Lệnh chạy từ gốc |
 | --- | --- | --- |
-| `admin_demo` | ADMIN | Toàn hệ thống, không gắn khách sạn |
-| `customer_demo` | CUSTOMER | Không gắn khách sạn |
-| `manager_demo` | MANAGER | The Aurora Hotel — Hà Nội |
+| Giao diện phát triển | http://127.0.0.1:5173 | `npm.cmd run dev` hoặc `npm.cmd run dev:frontend` |
+| Backend API | http://127.0.0.1:3000 | `npm.cmd run dev` hoặc `npm.cmd run dev:backend` |
+| Xem bản build frontend | http://127.0.0.1:4173 | Build rồi chạy `npm.cmd --prefix frontend run preview` |
+| Ứng dụng Docker | http://localhost:8080 | Chạy Compose theo hướng dẫn Docker bên dưới |
+
+Cổng `4173` chỉ hoạt động khi chạy `preview`. Cổng `8080` phụ thuộc `APP_PORT` của Docker. Khi gọi API bằng Postman, dùng trực tiếp cổng `3000` và bỏ tiền tố `/api`, ví dụ `http://127.0.0.1:3000/auth/login`.
+
+## Migration, seed và tài khoản demo
+
+### Các lệnh database
+
+Tất cả lệnh dưới đây chạy tại thư mục gốc:
+
+| Lệnh | Công dụng |
+| --- | --- |
+| `npm.cmd run db:setup` | Chạy migration; thành công mới seed dữ liệu |
+| `npm.cmd --prefix backend run migration:show` | Xem migration đã/chưa áp dụng |
+| `npm.cmd --prefix backend run migration:run` | Chạy migration chưa áp dụng, giữ dữ liệu hiện có theo nội dung migration |
+| `npm.cmd --prefix backend run seed` | Bổ sung dữ liệu demo còn thiếu trên schema đã được tạo |
+| `npm.cmd --prefix backend run migration:generate -- src/database/migrations/TenMigration` | Sinh migration từ thay đổi Entity so với database |
+| `npm.cmd --prefix backend run migration:revert` | Hoàn tác migration gần nhất; có thể xóa cấu trúc/dữ liệu do migration tạo |
+
+Backend đặt `synchronize: false` và không tự chạy migration khi khởi động local. Database đã có dữ liệu chỉ cần chạy `migration:run` để cập nhật schema; không cần seed lại. Migration bao gồm schema ban đầu, ràng buộc vai trò/khách sạn của MANAGER và index cho truy vấn phòng trống.
+
+### Seed tạo những gì?
+
+Trên database mới, seed tạo **5 khách sạn, 25 loại phòng, 100 phòng và 4 tài khoản demo**. Mỗi loại phòng có 4 phòng; dữ liệu có cả phòng tạm ngưng hoạt động để thử bộ lọc phòng khả dụng.
+
+| Khách sạn mẫu | Thành phố |
+| --- | --- |
+| The Aurora Hotel | Hà Nội |
+| The Velvet Residence | Hà Nội |
+| Ocean Pearl Hotel | Đà Nẵng |
+| Pine Valley Retreat | Đà Lạt |
+| The Skyline Hotel | TP. Hồ Chí Minh |
+
+Seed **không tạo booking hoặc đánh giá**. Muốn thử luồng booking, đăng nhập tài khoản khách hàng và tạo đơn trên giao diện trước khi chuyển sang tài khoản STAFF để xử lý.
+
+Seed chạy trong một transaction và chỉ thêm dữ liệu còn thiếu. Chạy lại giữ nguyên mật khẩu, hồ sơ và trạng thái tài khoản đã có. Nếu tài khoản demo xung đột vai trò/khách sạn, email thuộc tài khoản khác hoặc tên phòng mẫu thuộc loại phòng khác, seed báo lỗi và rollback. Seed demo bị chặn khi `NODE_ENV=production`.
+
+### Tài khoản demo
+
+| Username | Vai trò | Phạm vi quản trị |
+| --- | --- | --- |
+| `customer_demo` | CUSTOMER | Booking, đánh giá và hồ sơ cá nhân |
 | `staff_demo` | STAFF | The Aurora Hotel — Hà Nội |
+| `manager_demo` | MANAGER | The Aurora Hotel — Hà Nội |
+| `admin_demo` | ADMIN | Toàn hệ thống |
 
-Mật khẩu mặc định cho cả bốn tài khoản mới: **`Demo@123456`**. Có thể đặt `SEED_USER_PASSWORD` trong `backend/.env` trước khi chạy seed để dùng mật khẩu khác (8–128 ký tự). Mật khẩu được băm bằng cùng `PasswordHasher` dùng cho đăng ký/đăng nhập; không lưu mật khẩu thô trong database hoặc log seed. Tài khoản mới có trạng thái ACTIVE.
+Mật khẩu mặc định cho cả bốn tài khoản mới là **`Demo@123456`**. Để dùng mật khẩu khác, đặt `SEED_USER_PASSWORD` trong `backend/.env` trước khi seed; yêu cầu 8–128 ký tự và không chỉ gồm khoảng trắng. Mật khẩu được băm trước khi lưu.
 
-Chạy lại seed giữ nguyên mật khẩu, trạng thái và thông tin của tài khoản đã tồn tại. Đổi `SEED_USER_PASSWORD` không đặt lại mật khẩu cũ. Nếu username demo đã thuộc vai trò/khách sạn khác hoặc email mẫu đã được tài khoản khác sử dụng, seed báo lỗi và transaction rollback; không tự đổi quyền hoặc ghi đè dữ liệu.
+Đổi `SEED_USER_PASSWORD` rồi seed lại **không đặt lại mật khẩu tài khoản đã tồn tại**. Tài khoản mới ở trạng thái ACTIVE. Ngoài dữ liệu demo, ADMIN tạo MANAGER trong trang quản trị khách sạn; MANAGER tạo STAFF trong trang nhân viên khách sạn.
 
-ADMIN có thể vào **Quản lý khách sạn → Quản trị khách sạn → Thêm quản lý khách sạn** để tạo thêm MANAGER. MANAGER vào **Nhân viên khách sạn → Tạo nhân viên mới** để tạo STAFF. Đăng ký công khai trên giao diện luôn tạo CUSTOMER.
+## Nghiệp vụ
 
-## Các lệnh thường dùng
+### Tìm khách sạn và tra phòng trống
 
-Tất cả lệnh trong các bảng sau chạy từ **thư mục gốc dự án**.
+- Tìm theo `name`, `city`, `address`; các điều kiện hiện kết hợp theo **OR**. `page` dùng để phân trang, tối đa 10 khách sạn/trang.
+- Form tìm kiếm và gợi ý khách sạn cập nhật sau 300 ms. Hiện chưa hỗ trợ lọc giá `minPrice`/`maxPrice`.
+- Giá `pricePerHour` thuộc **loại phòng**. Người đặt chọn khách sạn → loại phòng → giờ nhận/trả và số khách → tra phòng trống → chọn phòng cụ thể.
+- Phòng khả dụng phải thuộc phòng/loại phòng/khách sạn đang hoạt động, đủ sức chứa và không có booking PENDING/ACCEPT giao khoảng thời gian.
+- Điều kiện giao nhau là `booking.startTime < endTime` và `booking.endTime > startTime`; hai booking có giờ trả/nhận liền nhau được phép.
 
-### Cài đặt và chạy
+### Tạo và xử lý booking
+
+Client tạo đơn chỉ gửi `roomId`, `guestCount`, `startTime`, `endTime`; chủ booking lấy từ phiên đăng nhập. Giờ nhận phải ở tương lai và giờ trả phải sau giờ nhận.
+
+```text
+PENDING ── STAFF duyệt ────────────────> ACCEPT
+PENDING ── STAFF từ chối / chủ hủy ────> CANCEL
+ACCEPT  ── chủ hủy theo chính sách ────> CANCEL
+PENDING hoặc ACCEPT ── quá giờ trả ────> EXPIRED
+```
+
+Tổng tiền do backend tính và lưu khi đặt:
+
+```text
+Tổng tiền = ceil((giờ trả - giờ nhận) / 1 giờ) × pricePerHour
+```
+
+Ví dụ: 2 giờ 15 phút với giá 100.000đ/giờ được tính thành 3 giờ, tổng 300.000đ. Thay đổi giá loại phòng không thay tổng tiền của booking đã tạo.
+
+Tra phòng trống dùng truy vấn `NOT EXISTS` để loại lịch trùng tại database. Khi tạo booking, backend khóa phòng và kiểm tra lại trong transaction; các thao tác duyệt/hủy cũng kiểm tra trạng thái và dữ liệu tại thời điểm xử lý.
+
+### Hủy booking và phí hủy
+
+| Trường hợp | Phí ghi nhận |
+| --- | --- |
+| Chủ booking hủy PENDING | 0 |
+| STAFF từ chối PENDING | 0 |
+| Chủ hủy ACCEPT trước hoặc đúng hạn miễn phí | 0 |
+| Chủ hủy ACCEPT sau hạn miễn phí, còn đủ điều kiện hủy | Tổng tiền booking × tỷ lệ phí, làm tròn số nguyên |
+
+Hạn miễn phí = giờ nhận phòng − `freeCancellationHours`. Tỷ lệ phí là `cancellationFeePercent` trong chính sách hiện tại của khách sạn. Ví dụ: nhận 14:00 ngày 10/12, miễn phí trước 24 giờ thì hủy đến đúng 14:00 ngày 09/12 được miễn phí.
+
+Frontend lấy báo giá hủy từ API trước khi xác nhận và gửi `expectedCancellationFee`. Backend dùng giờ server để tính lại; nếu phí thay đổi, trả 409 để người đặt xem và xác nhận mức mới. Phí của đơn đã hủy được giữ nguyên. Phiên bản này chỉ ghi nhận phí, chưa thu tiền hoặc hoàn tiền.
+
+### Booking tự hết hạn
+
+Booking PENDING/ACCEPT chuyển sang EXPIRED khi `endTime < CURRENT_TIMESTAMP` của PostgreSQL. Tác vụ chạy khi backend khởi động và mỗi 60 giây; đúng mốc `endTime` chưa bị coi là quá hạn. Tác vụ chỉ đổi trạng thái, không thêm phí hay sửa tổng tiền.
+
+Backend dừng thì tác vụ dừng; khi khởi động lại sẽ quét bù. Trước lượt quét kế tiếp, thao tác duyệt/từ chối, lấy báo giá hủy hoặc hủy đơn đã quá giờ trả vẫn trả 409. Giao diện cập nhật trạng thái khi làm mới hoặc tải lại danh sách.
+
+### Lọc và thống kê booking
+
+- STAFF xem booking của khách sạn phụ trách; MANAGER xem thống kê khách sạn mình; ADMIN chọn khách sạn cần xem.
+- Lọc theo trạng thái và **ngày tạo đơn `createdAt`**, không phải ngày nhận/trả phòng. Khoảng lọc gồm mốc `start`, không gồm `end`; khi lọc ngày phải gửi cả hai mốc ISO 8601 có múi giờ.
+- Nút **Hôm nay** áp dụng ngay từ 00:00 hôm nay đến trước 00:00 ngày mai theo giờ thiết bị, giữ trạng thái đang chọn và đưa danh sách về trang 1. Có ở trang booking STAFF và trang thống kê ADMIN/MANAGER.
+- Thống kê gồm tổng booking, PENDING, ACCEPT, CANCEL và EXPIRED trong toàn khoảng ngày của khách sạn. Các số tổng hợp không thay đổi theo trang hoặc trạng thái lọc của danh sách chi tiết.
+- Danh sách chi tiết áp dụng thêm bộ lọc trạng thái, 10 booking/trang. CANCEL gộp đơn khách hủy và đơn STAFF từ chối. Đây là thống kê số lượng booking, chưa phải báo cáo doanh thu.
+
+### Tài khoản và đánh giá
+
+JWT có hạn 30 phút; frontend lưu phiên trong `sessionStorage` của tab. Sai tên đăng nhập/mật khẩu trả 401; tài khoản bị khóa trả 403 và không dùng được token cũ để gọi API bảo vệ. Cập nhật hồ sơ cá nhân chỉ cho sửa họ tên, email và số điện thoại.
+
+Danh sách tài khoản của ADMIN lọc `role`, `status`, `hotelId` theo **AND**; MANAGER chỉ quản lý STAFF trong khách sạn của mình. API hồ sơ/danh sách không trả mật khẩu hoặc password hash.
+
+Đọc đánh giá là công khai; viết đánh giá cần đăng nhập và chỉ tác giả được sửa đánh giá của mình. Điểm đánh giá từ 1 đến 5 sao. Hiện chưa bắt buộc có booking hoặc bằng chứng đã lưu trú trước khi đánh giá.
+
+## Các trang giao diện
+
+| Đường dẫn | Nội dung |
+| --- | --- |
+| `/` | Khám phá khách sạn |
+| `/dang-ky`, `/dang-nhap` | Đăng ký CUSTOMER, đăng nhập |
+| `/khach-san/:hotelId` | Chi tiết khách sạn, loại phòng và đánh giá |
+| `/dat-phong` | Tìm khách sạn, tra phòng trống và đặt phòng |
+| `/lich-su-dat-phong` | Booking cá nhân và hủy đơn |
+| `/danh-gia-cua-toi`, `/tai-khoan` | Đánh giá cá nhân, hồ sơ |
+| `/nhan-vien/booking`, `/nhan-vien/phong` | STAFF xử lý booking, cập nhật phòng |
+| `/quan-ly/khach-san`, `/quan-ly/phong`, `/quan-ly/nhan-vien` | MANAGER quản lý khách sạn, loại phòng/phòng, STAFF |
+| `/quan-ly/thong-ke` | MANAGER xem thống kê booking |
+| `/quan-tri/khach-san` | ADMIN tìm và tạo khách sạn |
+| `/quan-tri/khach-san/:hotelId` | ADMIN sửa khách sạn, tạo MANAGER |
+| `/quan-tri/khach-san/:hotelId/thong-ke` | ADMIN xem thống kê khách sạn được chọn |
+| `/quan-tri/nguoi-dung` | ADMIN lọc và bật/tắt tài khoản |
+
+## API chính
+
+Các endpoint dưới đây dùng trực tiếp với backend. Với API yêu cầu đăng nhập, gửi header `Authorization: Bearer <accessToken>`. ID tài nguyên là UUID.
+
+| Method | Endpoint | Nội dung / quyền |
+| --- | --- | --- |
+| POST | `/users/register`, `/auth/login` | Đăng ký CUSTOMER, đăng nhập |
+| GET / PATCH | `/users/me` | Xem/sửa hồ sơ cá nhân |
+| GET | `/users` | ADMIN lọc và phân trang tài khoản |
+| PATCH | `/users/:userId/status` | ADMIN bật/tắt tài khoản |
+| GET / POST | `/users/staff` | MANAGER xem/tạo STAFF |
+| PATCH | `/users/staff/:userId/status` | MANAGER bật/tắt STAFF của khách sạn |
+| GET | `/hotels`, `/hotels/filter` | Public; danh sách/tìm khách sạn |
+| POST | `/hotels` | ADMIN tạo khách sạn |
+| GET | `/hotels/:hotelId`, `/hotels/:hotelId/room-types` | Public; chi tiết khách sạn và loại phòng |
+| PATCH | `/hotels/:hotelId/status` | ADMIN/MANAGER đúng phạm vi; sửa thông tin, trạng thái, chính sách hủy |
+| POST | `/hotels/:hotelId/managers` | ADMIN tạo MANAGER |
+| GET | `/room-types`, `/room-types/:roomTypeId`, `/rooms` | Public; xem loại phòng và phòng |
+| POST / PATCH | `/room-types` / `/room-types/:roomTypeId` | MANAGER tạo/sửa loại phòng |
+| POST | `/room-types/:roomTypeId/rooms` | MANAGER thêm một/nhiều phòng bằng mảng `{ name }` |
+| PATCH | `/rooms/:roomId/status` | STAFF/MANAGER đúng phạm vi; sửa tên/trạng thái phòng |
+| GET | `/bookings/room-types/:roomTypeId/availability` | Public; tra phòng trống theo `startTime`, `endTime` |
+| POST | `/bookings` | Tài khoản đang hoạt động; đặt phòng cá nhân |
+| GET | `/bookings/me` | Booking cá nhân |
+| GET | `/bookings/hotel` | STAFF; lọc booking khách sạn theo `page`, `status`, `start`, `end` |
+| PATCH | `/bookings/:id/status` | STAFF; duyệt ACCEPT hoặc từ chối CANCEL đơn PENDING |
+| GET | `/bookings/:id/cancellation-quote` | Chủ đơn; xem phí hủy dự kiến |
+| PATCH | `/bookings/:id/cancel` | Chủ đơn; hủy với `expectedCancellationFee` |
+| GET | `/reports/bookings` | ADMIN/MANAGER; thống kê chỉ xem, ADMIN cần `hotelId` |
+| GET / POST | `/reviews/hotel/:hotelId` | Public đọc / người đăng nhập viết đánh giá |
+| GET | `/reviews/me` | Đánh giá cá nhân |
+| PATCH | `/reviews/:reviewId` | Tác giả sửa đánh giá |
+
+## Các lệnh thường dùng và kiểm thử
+
+Các lệnh chạy từ thư mục gốc; xem `package.json` tại gốc, backend và frontend để biết script đầy đủ.
 
 | Lệnh | Công dụng |
 | --- | --- |
-| `npm.cmd ci` | Cài dependencies tại gốc |
-| `npm.cmd run install:all` | Cài dependencies backend và frontend |
-| `npm.cmd run dev` | Chạy đồng thời backend và frontend |
-| `npm.cmd run dev:backend` | Chạy riêng backend, tự nạp lại khi sửa code |
-| `npm.cmd run dev:frontend` | Chạy riêng frontend |
-| `npm.cmd --prefix backend run start:debug` | Chạy backend ở chế độ debug |
-| `npm.cmd --prefix backend run build` | Kiểm tra/biên dịch TypeScript backend |
-| `npm.cmd --prefix backend run start:prod` | Chạy backend đã build |
-| `npm.cmd --prefix frontend run build` | Kiểm tra TypeScript và build frontend vào frontend/dist |
-| `npm.cmd --prefix frontend run preview` | Xem thử frontend đã build trên cổng 4173 |
-
-### Kiểm tra và định dạng mã
-
-| Lệnh | Công dụng |
-| --- | --- |
+| `npm.cmd run dev` | Chạy cả backend và frontend |
+| `npm.cmd run dev:backend` | Chạy riêng backend có theo dõi thay đổi |
+| `npm.cmd run dev:frontend` | Chạy riêng Vite |
+| `npm.cmd --prefix backend run build` | Biên dịch backend vào `backend/dist` |
+| `npm.cmd --prefix backend run start:prod` | Chạy backend đã build, cần database và biến môi trường |
+| `npm.cmd --prefix frontend run build` | Kiểm tra TypeScript và build vào `frontend/dist` |
+| `npm.cmd --prefix frontend run preview` | Xem thử frontend đã build, cần backend cho các chức năng dữ liệu |
 | `npm.cmd --prefix frontend run lint` | Kiểm tra ESLint frontend |
 | `npm.cmd --prefix frontend run typecheck` | Kiểm tra TypeScript frontend |
-| `npm.cmd --prefix frontend test` | Chạy toàn bộ kiểm thử giao diện |
-| `npm.cmd --prefix frontend test -- booking.spec.ts booking-history.spec.ts` | Kiểm thử đặt phòng và lịch sử |
-| `npm.cmd --prefix backend run lint` | Kiểm tra ESLint backend và tự sửa lỗi có thể sửa |
-| `npm.cmd --prefix backend run format` | Định dạng mã backend bằng Prettier |
-| `npm.cmd --prefix backend test -- --runInBand` | Chạy kiểm thử Jest tuần tự |
-| `npm.cmd --prefix backend run test:auth` | Kiểm thử HTTP, xác thực, phân quyền và nghiệp vụ API |
-| `npm.cmd --prefix backend run test:watch` | Chạy Jest và theo dõi thay đổi |
-| `npm.cmd --prefix backend run test:cov -- --runInBand` | Chạy Jest và tạo báo cáo coverage |
+| `npm.cmd --prefix frontend test` | Chạy Playwright |
+| `npm.cmd --prefix frontend test -- tests/staff.spec.ts tests/reports.spec.ts` | Kiểm tra booking STAFF và thống kê, gồm nút Hôm nay |
+| `npm.cmd --prefix backend test -- --runInBand` | Chạy Jest tuần tự |
+| `npm.cmd --prefix backend run test:auth` | Kiểm thử HTTP, xác thực, phân quyền và API nghiệp vụ |
+| `npm.cmd --prefix backend run test:cov -- --runInBand` | Chạy Jest và xuất coverage |
+| `npm.cmd --prefix backend run lint` | ESLint backend; script có tự sửa mã |
+| `npm.cmd --prefix backend run format` | Định dạng backend bằng Prettier |
 
 Playwright dùng Edge trên Windows. Trên hệ điều hành khác, cài Chromium nếu chưa có:
 
@@ -268,78 +355,13 @@ Playwright dùng Edge trên Windows. Trên hệ điều hành khác, cài Chromi
 npm.cmd --prefix frontend exec -- playwright install chromium
 ```
 
-Test giao diện dùng API mô phỏng; `test:auth` dùng JWT thật và repository mô phỏng, không kết nối PostgreSQL. Các test này không thay thế nghiệm thu các thao tác ghi với database thật. Kết quả kiểm tra chi tiết nằm trong [README frontend](frontend/README.md#kiểm-tra).
-
-### Migration và seed
-
-| Lệnh | Công dụng |
-| --- | --- |
-| `npm.cmd run db:setup` | Chạy migration rồi seed khách sạn/phòng và đủ bốn tài khoản demo |
-| `npm.cmd --prefix backend run migration:show` | Xem migration đã/chưa chạy |
-| `npm.cmd --prefix backend run migration:run` | Áp dụng migration chưa chạy |
-| `npm.cmd --prefix backend run migration:generate -- src/database/migrations/TenMigration` | Sinh migration từ thay đổi Entity và database |
-| `npm.cmd --prefix backend run migration:revert` | Hoàn tác migration gần nhất; có thể mất cấu trúc/dữ liệu do migration tạo |
-| `npm.cmd --prefix backend run seed` | Thêm dữ liệu Hotel, RoomType, Room và User demo còn thiếu |
-
-## API chính
-
-Các đường dẫn dưới đây là đường dẫn backend trực tiếp. API cần đăng nhập dùng header `Authorization: Bearer <accessToken>`. JWT có hạn **30 phút**, hiện chưa có refresh token. ID tài nguyên là UUID.
-
-### Tài khoản
-
-| Method | Endpoint | Quyền / nội dung |
-| --- | --- | --- |
-| POST | `/users/register` | Public; đăng ký CUSTOMER |
-| POST | `/auth/login` | Public; đăng nhập và nhận JWT |
-| GET / PATCH | `/users/me` | Người đăng nhập xem/sửa hồ sơ của mình |
-| GET | `/users` | ADMIN; danh sách, lọc role/status/hotelId, phân trang |
-| PATCH | `/users/:userId/status` | ADMIN; bật/tắt tài khoản |
-| GET / POST | `/users/staff` | MANAGER; danh sách STAFF của khách sạn / tạo STAFF |
-| PATCH | `/users/staff/:userId/status` | MANAGER; bật/tắt STAFF thuộc khách sạn |
-| POST | `/hotels/:hotelId/managers` | ADMIN; tạo MANAGER cho khách sạn |
-
-Danh sách tài khoản trả `{ users, total }`, 10 tài khoản/trang, mặc định `page=1`. ADMIN kết hợp bộ lọc theo AND; MANAGER chỉ gửi `page`, khách sạn lấy từ tài khoản. API không trả mật khẩu/hash.
-
-Đổi trạng thái chỉ gửi `{ "status": "ACTIVE" }` hoặc `{ "status": "INACTIVE" }`. Sai thông tin đăng nhập trả **401**. Đúng mật khẩu nhưng tài khoản bị khóa trả **403 — Tài khoản đã bị khóa**. Tài khoản bị khóa không dùng được token cũ để gọi API bảo vệ.
-
-### Khách sạn, loại phòng và phòng
-
-| Method | Endpoint | Quyền / nội dung |
-| --- | --- | --- |
-| GET | `/hotels`, `/hotels/filter` | Public; danh sách và tìm kiếm, phân trang |
-| POST | `/hotels` | ADMIN; tạo khách sạn |
-| GET | `/hotels/:hotelId` | Public; chi tiết khách sạn và loại phòng phân trang |
-| PATCH | `/hotels/:hotelId/status` | ADMIN hoặc MANAGER của khách sạn; cập nhật thông tin/trạng thái/chính sách hủy |
-| GET | `/hotels/:hotelId/room-types` | Public; loại phòng của khách sạn |
-| GET | `/room-types`, `/room-types/:roomTypeId` | Public; danh sách loại phòng / chi tiết và danh sách phòng phân trang |
-| POST / PATCH | `/room-types` / `/room-types/:roomTypeId` | MANAGER; tạo/sửa loại phòng của khách sạn phụ trách |
-| POST | `/room-types/:roomTypeId/rooms` | MANAGER; thêm một hoặc nhiều phòng |
-| GET | `/rooms` | Public; danh sách phòng phân trang |
-| PATCH | `/rooms/:roomId/status` | STAFF hoặc MANAGER của khách sạn; cập nhật tên/trạng thái phòng |
-
-### Booking và đánh giá
-
-| Method | Endpoint | Quyền / nội dung |
-| --- | --- | --- |
-| GET | `/bookings/room-types/:roomTypeId/availability` | Public; tra phòng trống theo startTime/endTime |
-| POST | `/bookings` | Mọi tài khoản đăng nhập đang hoạt động; tạo booking cá nhân |
-| GET | `/bookings/me` | Danh sách booking của chính người đăng nhập |
-| GET | `/bookings/hotel` | STAFF; booking khách sạn phụ trách, lọc trạng thái/ngày tạo, phân trang |
-| GET | `/reports/bookings` | ADMIN chọn hotelId; MANAGER xem khách sạn phụ trách; tổng hợp trạng thái và danh sách booking chỉ xem |
-| PATCH | `/bookings/:id/status` | STAFF của khách sạn; duyệt/từ chối booking PENDING |
-| GET | `/bookings/:id/cancellation-quote` | Chủ booking; xem phí hủy dự kiến |
-| PATCH | `/bookings/:id/cancel` | Chủ booking; hủy PENDING/ACCEPT |
-| GET / POST | `/reviews/hotel/:hotelId` | Public xem đánh giá; người đăng nhập viết đánh giá |
-| GET | `/reviews/me` | Người đăng nhập xem đánh giá của mình |
-| PATCH | `/reviews/:reviewId` | Tác giả chỉnh sửa đánh giá |
+Playwright dùng API mô phỏng; `test:auth` dùng JWT thật và repository mô phỏng, không kết nối PostgreSQL. Các test này kiểm tra hành vi và phân quyền nhưng không thay thế nghiệm thu các thao tác ghi trên database thật. Đăng ký, đăng nhập và xem/sửa hồ sơ đã được người dùng xác nhận bằng Postman; các luồng ghi nghiệp vụ khác còn cần nghiệm thu thực tế.
 
 ## Chạy bằng Docker
 
-Yêu cầu Docker Desktop ở chế độ **Linux containers** hoặc Docker Engine, cùng Docker Compose **2.24.4+**. Chạy các lệnh dưới đây tại thư mục gốc dự án.
+### Build và khởi động
 
-### Build và chạy trên máy
-
-Tạo cấu hình riêng cho Docker nếu chưa có:
+Cần Docker Desktop ở chế độ **Linux containers** hoặc Docker Engine, cùng Docker Compose **2.24.4+**. Chạy từ thư mục gốc, không cần cài Node.js/PostgreSQL trên máy cho chế độ này.
 
 ```powershell
 if (-not (Test-Path .env.docker)) {
@@ -347,23 +369,27 @@ if (-not (Test-Path .env.docker)) {
 }
 ```
 
-Điền `DB_PASSWORD` và `JWT_SECRET` vào `.env.docker`; JWT cần ít nhất 32 ký tự. Có thể tạo mỗi giá trị bằng `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Đổi `APP_PORT` nếu cổng 8080 đang được dùng.
+Điền `DB_PASSWORD` và `JWT_SECRET` trong `.env.docker`; JWT ít nhất 32 ký tự. `APP_PORT` mặc định là `8080`. Sau đó:
 
 ```powershell
 docker compose --env-file .env.docker up --detach --build --wait --wait-timeout 180
 ```
 
-Mở **http://localhost:8080** theo `APP_PORT`. Compose dùng PostgreSQL trong container và volume `postgres_data`, độc lập với database cấu hình tại `backend/.env`. Backend và PostgreSQL chỉ được truy cập trong mạng Compose; frontend Nginx công bố cổng 8080, phục vụ bản build React, xử lý route SPA và chuyển `/api/*` sang backend. Không cần Node.js/PostgreSQL cài trên máy để chạy bộ container này.
+Mở **http://localhost:8080** hoặc cổng đã đặt trong `APP_PORT`. PostgreSQL dùng volume `postgres_data`, độc lập với database local trong `backend/.env`.
 
-Thứ tự khởi động: database đạt healthcheck → service `migrate` chạy các migration JavaScript đã biên dịch → backend đạt healthcheck → frontend. Migration lỗi sẽ ngăn backend khởi động. Image backend chạy bằng user `node`, chỉ chứa dependencies production và `dist`; frontend chạy bằng user `nginx`. Các file `.env` và dependencies/build trên máy được loại khỏi build context.
+Thứ tự khởi động: PostgreSQL đạt healthcheck → service `migrate` hoàn tất → backend đạt healthcheck → frontend. Migration lỗi sẽ ngăn backend chạy. Nginx phục vụ React và chuyển `/api/*` sang backend; backend/PostgreSQL không công bố cổng ra máy host.
 
-Database mới chưa có dữ liệu mẫu. Để thử ứng dụng với bốn tài khoản demo, chạy lệnh riêng trên database Docker dùng cho phát triển:
+### Seed dữ liệu trong Docker
+
+Database mới chỉ có schema sau bước migration. Muốn có dữ liệu và tài khoản demo, chạy riêng:
 
 ```powershell
 docker compose --env-file .env.docker --profile demo run --rm seed
 ```
 
-Lệnh này thêm dữ liệu mẫu đã mô tả ở phần seed. `SEED_USER_PASSWORD` trong `.env.docker` chỉ áp dụng cho tài khoản mới. Seed không chạy khi khởi động thông thường hoặc khi delivery. Khi triển khai thật, dùng quy trình cấp tài khoản quản trị của môi trường đó.
+`SEED_USER_PASSWORD` lấy từ `.env.docker` và chỉ áp dụng cho tài khoản mới. Service seed dùng profile `demo`, không tự chạy khi khởi động ứng dụng thông thường. Dữ liệu demo chỉ dành cho môi trường phát triển.
+
+### Xem trạng thái, log và dừng
 
 ```powershell
 docker compose --env-file .env.docker ps --all
@@ -371,22 +397,17 @@ docker compose --env-file .env.docker logs --tail 100 backend migrate
 docker compose --env-file .env.docker down
 ```
 
-`down` dừng/xóa container và mạng, giữ volume database. Thay đổi `DB_PASSWORD` trong file cấu hình không tự đổi mật khẩu của PostgreSQL đã được khởi tạo trong volume.
+`down` giữ volume database. Đổi `DB_PASSWORD` trong `.env.docker` không tự đổi mật khẩu PostgreSQL đã được khởi tạo trong volume.
 
-### GitHub Actions: Docker delivery lên GHCR
+## Docker delivery qua GitHub Actions
 
-Workflow [.github/workflows/docker-delivery.yml](.github/workflows/docker-delivery.yml) chạy khi tạo/cập nhật pull request, push vào `main`/`master`, push tag `v*`, hoặc chọn **Actions → Docker delivery → Run workflow**. Nếu nhánh chính có tên khác, cập nhật danh sách `push.branches` trong workflow.
+Workflow [Docker delivery](.github/workflows/docker-delivery.yml) chạy khi mở/cập nhật PR, push vào `main`/`master`, push tag `v*` hoặc chạy thủ công từ Actions.
 
-- Job `verify` build/chạy cả stack trên database CI mới, kiểm tra healthcheck, migration/schema, trang frontend, route SPA và `/api/`. Pull request chỉ thực hiện bước xác minh.
-- Khi xác minh đạt và sự kiện không phải pull request, job `publish` build hai image Linux amd64 và đẩy lên `ghcr.io/<owner>/<repo>-backend` và `ghcr.io/<owner>/<repo>-frontend`; tên image chuyển thành chữ thường.
-- Workflow dùng `GITHUB_TOKEN` có quyền `packages: write`, không cần Docker Hub token hoặc thông tin database thật. Repository cần cho phép chạy GitHub Actions và cấp quyền xuất bản package. Với package đã có, cấp quyền truy cập Actions cho repository nếu cần.
-- Tag gồm `sha-<full-commit-sha>`, tên nhánh hoặc tag Git như `v1.0.0`; `latest` chỉ cập nhật từ nhánh mặc định. Workflow build/publish image; không tự SSH hoặc triển khai lên server.
+- Job `verify` build/chạy stack trên database CI mới, kiểm tra healthcheck, schema đã migrate, frontend, route SPA và API proxy.
+- PR chỉ chạy xác minh. Với các sự kiện khác, khi xác minh đạt, job `publish` xuất hai image Linux amd64 lên GHCR bằng `GITHUB_TOKEN` có quyền `packages: write`.
+- Image có tag `sha-<full-commit-sha>`, tên nhánh hoặc tag Git; `latest` chỉ cập nhật từ nhánh mặc định. Workflow không tự SSH hay triển khai lên server.
 
-Với repository hiện tại, hai image là `ghcr.io/youngboiseetinh-2602/app_booking-backend` và `ghcr.io/youngboiseetinh-2602/app_booking-frontend`.
-
-### Chạy bản delivery trên server
-
-Chép `compose.yaml`, `compose.delivery.yaml` và `.env.docker.example` lên server, tạo `.env.docker`, điền credentials riêng và bật ba biến:
+Để chạy image đã xuất bản trên server, chép `compose.yaml`, `compose.delivery.yaml` và `.env.docker.example` lên server; tạo `.env.docker`, điền thông tin database/JWT và bật các biến:
 
 ```dotenv
 BACKEND_IMAGE=ghcr.io/youngboiseetinh-2602/app_booking-backend
@@ -394,28 +415,36 @@ FRONTEND_IMAGE=ghcr.io/youngboiseetinh-2602/app_booking-frontend
 IMAGE_TAG=sha-REPLACE_WITH_FULL_COMMIT_SHA
 ```
 
-Chọn một tag đã được workflow xuất bản cho cả hai image. Nếu package GHCR ở chế độ private, đăng nhập bằng `docker login ghcr.io -u YOUR_GITHUB_USERNAME` và token có quyền đọc package. Sau đó chạy:
+Chọn cùng một tag đã được xuất bản cho cả hai image. Nếu package private, đăng nhập GHCR bằng tài khoản/token có quyền đọc package. Chạy:
 
 ```powershell
 docker compose --env-file .env.docker -f compose.yaml -f compose.delivery.yaml pull
 docker compose --env-file .env.docker -f compose.yaml -f compose.delivery.yaml up --detach --wait --wait-timeout 180
 ```
 
-File delivery loại bỏ các phần `build`, nên server không cần mã nguồn hoặc npm. Khi đổi sang tag mới, chạy lại hai lệnh trên để tải image và chạy migration đi kèm trước khi khởi động backend. Cấu hình hiện tại phục vụ HTTP; nếu dùng domain/HTTPS, đặt reverse proxy TLS trước cổng `APP_PORT`.
+Server không cần mã nguồn hoặc npm. Khi nâng phiên bản, đổi `IMAGE_TAG` rồi chạy lại hai lệnh; service migration áp dụng schema trước khi backend khởi động. Cấu hình cung cấp HTTP; dùng reverse proxy TLS phía trước `APP_PORT` nếu cần domain/HTTPS.
 
-Tham khảo chính thức: [thứ tự khởi động và healthcheck của Compose](https://docs.docker.com/compose/how-tos/startup-order/), [build/push image với GitHub Actions](https://docs.docker.com/build/ci/github-actions/push-multi-registries/).
+## Xử lý lỗi thường gặp
 
-## Phạm vi hiện tại
+| Hiện tượng | Cách kiểm tra |
+| --- | --- |
+| PowerShell chặn `npm.ps1` | Dùng `npm.cmd` như các ví dụ. |
+| Không tìm thấy `package.json` | Mở terminal tại gốc dự án hoặc đúng thư mục khi chạy riêng. |
+| Không mở được URL giao diện | Kiểm tra terminal vẫn chạy và dùng đúng chế độ: dev `5173`, preview `4173`, Docker `APP_PORT`. |
+| Vite báo cổng 5173 đang được dùng | Kiểm tra server đang chạy; cấu hình `strictPort` không tự chuyển cổng. |
+| Frontend mở được nhưng API lỗi | Kiểm tra backend, PostgreSQL và `BACKEND_URL`; khởi động lại Vite sau khi đổi `.env.local`. |
+| Backend không kết nối database | Kiểm tra PostgreSQL, tên database, host/port và tài khoản trong `backend/.env`. |
+| Báo thiếu bảng hoặc cột | Chạy `migration:show` và `migration:run` trên đúng database. |
+| Đổi mật khẩu seed nhưng đăng nhập vẫn dùng mật khẩu cũ | Seed giữ tài khoản đã có; biến seed chỉ áp dụng khi tạo mới. |
+| STAFF không thấy booking mới tạo | Chọn đúng khách sạn; tài khoản demo STAFF chỉ phụ trách The Aurora Hotel. Hôm nay lọc theo ngày tạo đơn. |
+| Docker chưa lên giao diện | Xem `ps --all` và log `backend migrate`; kiểm tra migration, healthcheck, `DB_PASSWORD`, `JWT_SECRET`. |
 
-Đã có các luồng giao diện và API nêu trên. Đăng ký, đăng nhập, xem/sửa hồ sơ đã được xác nhận kiểm thử bằng Postman; các luồng ghi nghiệp vụ còn cần nghiệm thu với backend và PostgreSQL thật.
+## Phạm vi phiên bản v1
 
-Các phần chưa triển khai: thanh toán/hoàn tiền, báo cáo doanh thu, tải ảnh khách sạn, refresh token và Swagger. Chưa có API quản trị để xóa tài khoản, đổi vai trò hoặc chuyển khách sạn cho tài khoản hiện có. Viết đánh giá hiện chưa yêu cầu booking hoặc bằng chứng đã lưu trú.
+Đã có giao diện và API cho tài khoản, khách sạn, loại phòng/phòng, đặt phòng theo giờ, duyệt/từ chối/hủy, tự hết hạn, đánh giá và thống kê số lượng booking theo khách sạn. Giao diện hỗ trợ desktop, tablet, điện thoại và thao tác bàn phím.
 
-Khi triển khai frontend tĩnh, cần fallback về `index.html` cho route SPA và reverse proxy `/api`; Vite proxy chỉ phục vụ dev/preview. Nếu cấu hình frontend gọi API khác origin, backend cần cấu hình CORS tương ứng.
+Chưa triển khai: thanh toán/hoàn tiền, báo cáo doanh thu, tải ảnh khách sạn, refresh token, Swagger, API xóa tài khoản/đổi vai trò/chuyển khách sạn cho tài khoản hiện có và lọc giá khách sạn min/max.
 
-## Tài liệu liên quan
+Frontend tĩnh cần fallback về `index.html` cho route SPA và reverse proxy `/api`. Vite proxy chỉ phục vụ dev/preview; nếu frontend gọi backend khác origin, cần cấu hình CORS tương ứng ở backend.
 
-- [Backend: cấu hình, nghiệp vụ và kiểm thử](backend/README.md).
-- [Frontend: chức năng, hướng dẫn và kết quả kiểm tra](frontend/README.md).
-- [Kế hoạch và tiến độ frontend](frontend/ROADMAP.md).
-- [Thiết kế và quy ước giao diện](frontend/docs/DESIGN.md).
+Tài liệu chi tiết: [Frontend](frontend/README.md), [Backend](backend/README.md), [Thiết kế giao diện](frontend/docs/DESIGN.md), [Kế hoạch frontend](frontend/ROADMAP.md).

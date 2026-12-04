@@ -124,6 +124,37 @@ test('filters send status and zoned created-at bounds, preserve pagination and r
   await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue('');
 });
 
+for (const scenario of [
+  { zone: 'Asia/Bangkok', now: '2026-12-31T18:30:00Z', start: '2026-12-31T17:00:00.000Z', end: '2027-01-01T17:00:00.000Z', localStart: '2027-01-01T00:00', localEnd: '2027-01-02T00:00' },
+  { zone: 'America/New_York', now: '2026-03-08T16:00:00Z', start: '2026-03-08T05:00:00.000Z', end: '2026-03-09T04:00:00.000Z', localStart: '2026-03-08T00:00', localEnd: '2026-03-09T00:00' },
+]) {
+  test.describe(`today shortcut in ${scenario.zone}`, () => {
+    test.use({ timezoneId: scenario.zone });
+    test('applies local calendar bounds, keeps draft status, resets pagination and clears errors', async ({ page }) => {
+      await page.clock.setFixedTime(new Date(scenario.now));
+      await authenticate(page);
+      await page.goto(`${bookingsPath}?page=2`);
+      await page.getByLabel('Trạng thái booking').selectOption('PENDING');
+      await page.getByLabel('Ngày tạo từ', { exact: true }).fill('2026-01-01T08:00');
+      await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
+      await expect(page.getByText('Vui lòng chọn mốc kết thúc.', { exact: true })).toBeVisible();
+      const request = page.waitForRequest(request => request.url().includes('/api/bookings/hotel?') && new URL(request.url()).searchParams.has('start'));
+      await page.getByRole('button', { name: 'Hôm nay', exact: true }).click();
+      const query = new URL((await request).url()).searchParams;
+      expect(Object.fromEntries(query)).toEqual({ page: '1', status: 'PENDING', start: scenario.start, end: scenario.end });
+      await expect(page.getByText('Vui lòng chọn mốc kết thúc.', { exact: true })).toHaveCount(0);
+      await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue(scenario.localStart);
+      await expect(page.getByLabel('Ngày tạo đến', { exact: true })).toHaveValue(scenario.localEnd);
+      await page.reload();
+      await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue(scenario.localStart);
+      await page.getByRole('link', { name: 'Xóa bộ lọc', exact: true }).click();
+      await expect(page).toHaveURL(bookingsPath);
+      await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue('');
+      await expect(page.getByLabel('Ngày tạo đến', { exact: true })).toHaveValue('');
+    });
+  });
+}
+
 test('incomplete and reversed ranges do not request filtered data; clearing an unsubmitted draft works', async ({ page }) => {
   await authenticate(page);
   await page.goto(bookingsPath);
