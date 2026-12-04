@@ -771,7 +771,6 @@ dialog[data-closing='true'] { pointer-events: none; }
 .staff-tabs a[aria-current='page'] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .staff-filter-form { padding: 24px; border: 1px solid var(--border); background: var(--surface); border-radius: 6px; }
 .staff-filter-form > h2 { font-size: 25px; margin-bottom: 12px; }
-.staff-filter-form > p { color: var(--muted); font-size: 11px; line-height: 1.9; }
 .staff-filter-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .staff-filter-fields > .field:first-child { grid-column: 1 / -1; }
 .booking-filter-datetime { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 8px; }

@@ -47,7 +47,7 @@ export function BookingFilterForm({ filters, path = '/nhan-vien/booking' }: { fi
   }
 
   return <form ref={form} className="staff-filter-form" aria-label="Lọc booking khách sạn" onSubmit={submit} noValidate>
-    <h2>Lọc yêu cầu đặt phòng</h2><p>Lọc theo ngày tạo đơn; gồm mốc bắt đầu và không gồm mốc kết thúc. Giờ theo thiết bị của bạn, định dạng 24 giờ (HH:mm).</p>
+    <h2>Lọc yêu cầu đặt phòng</h2>
     <div className="staff-filter-fields"><div className="field"><label htmlFor="booking-status-filter">Trạng thái booking</label><select id="booking-status-filter" value={status} onChange={event => { const value = event.target.value; if (value === '' || isBookingStatus(value)) setStatus(value); }}><option value="">Tất cả trạng thái</option>{Object.entries(bookingStatusNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
       <BookingDateTimeField label="Ngày tạo từ" timeLabel="Giờ tạo từ (24 giờ)" name="start" value={start} error={errors.start} onChange={value => { setStart(value); setErrors({}); }} />
       <BookingDateTimeField label="Ngày tạo đến" timeLabel="Giờ tạo đến (24 giờ)" name="end" value={end} error={errors.end} onChange={value => { setEnd(value); setErrors({}); }} />
