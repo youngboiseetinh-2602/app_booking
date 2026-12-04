@@ -774,6 +774,9 @@ dialog[data-closing='true'] { pointer-events: none; }
 .staff-filter-form > p { color: var(--muted); font-size: 11px; line-height: 1.9; }
 .staff-filter-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .staff-filter-fields > .field:first-child { grid-column: 1 / -1; }
+.booking-filter-datetime { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 8px; }
+.booking-filter-datetime input { min-width: 0; }
+.booking-filter-datetime input[type='text'] { padding-inline: 10px; text-align: center; font-variant-numeric: tabular-nums; }
 .staff-filter-actions, .staff-booking-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
 .staff-processed-note { color: var(--muted); font-size: 11px; line-height: 1.9; margin-bottom: 0; }
 .staff-type-picker { max-width: 640px; margin-top: 24px; }
