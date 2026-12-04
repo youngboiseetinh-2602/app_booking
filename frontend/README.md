@@ -49,7 +49,7 @@ Header có tìm kiếm và gợi ý khách sạn; trang `/dat-phong` có form ri
 
 `BookingFilterForm` dùng chung cho `/nhan-vien/booking`, `/quan-ly/thong-ke` và `/quan-tri/khach-san/:hotelId/thong-ke`.
 
-- Lọc theo trạng thái và ngày tạo đơn `createdAt`; gồm mốc bắt đầu, không gồm mốc kết thúc. Nhập giờ thiết bị, gửi API dưới dạng ISO UTC.
+- Lọc theo trạng thái và ngày tạo đơn `createdAt`; gồm mốc bắt đầu, không gồm mốc kết thúc. Chọn ngày bằng lịch và nhập giờ riêng theo định dạng 24 giờ `HH:mm` (00:00–23:59), gửi API dưới dạng ISO UTC theo múi giờ thiết bị. Chọn ngày mới mặc định giờ 00:00.
 - **Hôm nay** tự điền 00:00 hôm nay → 00:00 ngày mai và áp dụng ngay, giữ trạng thái đang chọn, xóa lỗi ngày cũ và về trang 1. Khoảng ngày tính theo lịch của thiết bị, kể cả khi đổi tháng/năm hoặc chuyển giờ mùa hè.
 - Áp dụng/xóa và phân trang cập nhật URL; tải lại/Back khôi phục bộ lọc.
 - MANAGER/ADMIN chỉ xem thống kê; STAFF duyệt/từ chối trong trang công việc riêng. Số tổng hợp áp dụng toàn khoảng ngày và không phụ thuộc trạng thái/trang của danh sách chi tiết.

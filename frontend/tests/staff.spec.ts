@@ -23,6 +23,12 @@ async function authenticate(page: Page): Promise<void> {
   await page.addInitScript(() => sessionStorage.setItem('la-stay:session', JSON.stringify({ token: 'staff-test-token', expiresAt: Date.now() + 3_600_000 })));
 }
 
+async function fillCreatedAt(page: Page, bound: 'từ' | 'đến', value: string): Promise<void> {
+  const [date, time] = value.split('T');
+  await page.getByLabel(`Ngày tạo ${bound}`, { exact: true }).fill(date);
+  await page.getByLabel(`Giờ tạo ${bound} (24 giờ)`, { exact: true }).fill(time);
+}
+
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -101,8 +107,8 @@ test('filters send status and zoned created-at bounds, preserve pagination and r
   });
   await page.goto(bookingsPath);
   await page.getByLabel('Trạng thái booking').selectOption('PENDING');
-  await page.getByLabel('Ngày tạo từ', { exact: true }).fill('2099-11-01T08:00');
-  await page.getByLabel('Ngày tạo đến', { exact: true }).fill('2099-11-10T08:00');
+  await fillCreatedAt(page, 'từ', '2099-11-01T08:00');
+  await fillCreatedAt(page, 'đến', '2099-11-10T08:00');
   const request = page.waitForRequest(request => request.url().includes('/api/bookings/hotel?') && new URL(request.url()).searchParams.has('start'));
   await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
   const query = new URL((await request).url()).searchParams;
@@ -116,7 +122,8 @@ test('filters send status and zoned created-at bounds, preserve pagination and r
   expect(new URL(page.url()).searchParams.get('page')).toBe('2');
   expect(new URL(page.url()).searchParams.get('start')).toBe(expectedStart);
   await page.reload();
-  await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue('2099-11-01T08:00');
+  await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue('2099-11-01');
+  await expect(page.getByLabel('Giờ tạo từ (24 giờ)', { exact: true })).toHaveValue('08:00');
   await page.goBack();
   await expect(page.getByRole('article')).toHaveCount(1);
   await page.getByRole('link', { name: 'Xóa bộ lọc' }).click();
@@ -129,13 +136,13 @@ for (const scenario of [
   { zone: 'America/New_York', now: '2026-03-08T16:00:00Z', start: '2026-03-08T05:00:00.000Z', end: '2026-03-09T04:00:00.000Z', localStart: '2026-03-08T00:00', localEnd: '2026-03-09T00:00' },
 ]) {
   test.describe(`today shortcut in ${scenario.zone}`, () => {
-    test.use({ timezoneId: scenario.zone });
+    test.use({ timezoneId: scenario.zone, locale: 'en-US' });
     test('applies local calendar bounds, keeps draft status, resets pagination and clears errors', async ({ page }) => {
       await page.clock.setFixedTime(new Date(scenario.now));
       await authenticate(page);
       await page.goto(`${bookingsPath}?page=2`);
       await page.getByLabel('Trạng thái booking').selectOption('PENDING');
-      await page.getByLabel('Ngày tạo từ', { exact: true }).fill('2026-01-01T08:00');
+      await fillCreatedAt(page, 'từ', '2026-01-01T08:00');
       await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
       await expect(page.getByText('Vui lòng chọn mốc kết thúc.', { exact: true })).toBeVisible();
       const request = page.waitForRequest(request => request.url().includes('/api/bookings/hotel?') && new URL(request.url()).searchParams.has('start'));
@@ -143,17 +150,54 @@ for (const scenario of [
       const query = new URL((await request).url()).searchParams;
       expect(Object.fromEntries(query)).toEqual({ page: '1', status: 'PENDING', start: scenario.start, end: scenario.end });
       await expect(page.getByText('Vui lòng chọn mốc kết thúc.', { exact: true })).toHaveCount(0);
-      await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue(scenario.localStart);
-      await expect(page.getByLabel('Ngày tạo đến', { exact: true })).toHaveValue(scenario.localEnd);
+      await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue(scenario.localStart.split('T')[0]);
+      await expect(page.getByLabel('Ngày tạo đến', { exact: true })).toHaveValue(scenario.localEnd.split('T')[0]);
+      await expect(page.getByRole('textbox', { name: 'Giờ tạo từ (24 giờ)', exact: true })).toHaveValue('00:00');
+      await expect(page.getByRole('textbox', { name: 'Giờ tạo đến (24 giờ)', exact: true })).toHaveValue('00:00');
       await page.reload();
-      await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue(scenario.localStart);
+      await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue(scenario.localStart.split('T')[0]);
+      await expect(page.getByLabel('Giờ tạo từ (24 giờ)', { exact: true })).toHaveValue('00:00');
       await page.getByRole('link', { name: 'Xóa bộ lọc', exact: true }).click();
       await expect(page).toHaveURL(bookingsPath);
       await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue('');
       await expect(page.getByLabel('Ngày tạo đến', { exact: true })).toHaveValue('');
+      await expect(page.getByLabel('Giờ tạo từ (24 giờ)', { exact: true })).toHaveValue('');
+      await expect(page.getByLabel('Giờ tạo đến (24 giờ)', { exact: true })).toHaveValue('');
     });
   });
 }
+
+test('24-hour fields validate hours and minutes before sending the selected local times', async ({ page }) => {
+  await authenticate(page);
+  await page.goto(bookingsPath);
+  await expect(page.getByRole('article')).toHaveCount(1);
+  let calls = 0;
+  page.on('request', request => { if (request.url().includes('/api/bookings/hotel?')) calls++; });
+  await fillCreatedAt(page, 'từ', '2099-11-10T13:45');
+  await fillCreatedAt(page, 'đến', '2099-11-10T23:59');
+  const startTime = page.getByRole('textbox', { name: 'Giờ tạo từ (24 giờ)', exact: true });
+  for (const invalid of ['24:00', '23:60', '12:xx', '']) {
+    await startTime.fill(invalid);
+    await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
+    await expect(page.getByText('Vui lòng chọn ngày và nhập giờ bắt đầu hợp lệ (HH:mm, 00:00–23:59).', { exact: true })).toBeVisible();
+    await expect(startTime).toHaveAttribute('aria-invalid', 'true');
+  }
+  expect(calls).toBe(0);
+  await startTime.fill('13:45');
+  await page.getByLabel('Giờ tạo đến (24 giờ)', { exact: true }).fill('25:00');
+  await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
+  await expect(page.getByText('Vui lòng chọn ngày và nhập giờ kết thúc hợp lệ (HH:mm, 00:00–23:59).', { exact: true })).toBeVisible();
+  expect(calls).toBe(0);
+  await page.getByLabel('Giờ tạo đến (24 giờ)', { exact: true }).fill('23:59');
+  const request = page.waitForRequest(request => request.url().includes('/api/bookings/hotel?') && new URL(request.url()).searchParams.has('start'));
+  await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
+  const query = new URL((await request).url()).searchParams;
+  const expected = await page.evaluate(() => ({ start: new Date('2099-11-10T13:45').toISOString(), end: new Date('2099-11-10T23:59').toISOString() }));
+  expect(query.get('start')).toBe(expected.start);
+  expect(query.get('end')).toBe(expected.end);
+  await expect(page.getByLabel('Giờ tạo từ (24 giờ)', { exact: true })).toHaveValue('13:45');
+  await expect(page.getByLabel('Giờ tạo đến (24 giờ)', { exact: true })).toHaveValue('23:59');
+});
 
 test('incomplete and reversed ranges do not request filtered data; clearing an unsubmitted draft works', async ({ page }) => {
   await authenticate(page);
@@ -161,10 +205,10 @@ test('incomplete and reversed ranges do not request filtered data; clearing an u
   await expect(page.getByRole('article')).toHaveCount(1);
   let calls = 0;
   page.on('request', request => { if (request.url().includes('/api/bookings/hotel?')) calls++; });
-  await page.getByLabel('Ngày tạo từ', { exact: true }).fill('2099-11-10T08:00');
+  await fillCreatedAt(page, 'từ', '2099-11-10T08:00');
   await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
   await expect(page.getByText('Vui lòng chọn mốc kết thúc.')).toBeVisible();
-  await page.getByLabel('Ngày tạo đến', { exact: true }).fill('2099-11-01T08:00');
+  await fillCreatedAt(page, 'đến', '2099-11-01T08:00');
   await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
   await expect(page.getByText('Mốc kết thúc phải sau mốc bắt đầu.')).toBeVisible();
   expect(calls).toBe(0);

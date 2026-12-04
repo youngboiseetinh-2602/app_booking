@@ -76,10 +76,10 @@ test('admin opens read-only statistics for a hotel from hotel management', async
 test('validates dates and retains the selected hotel when filtering', async ({ page }) => {
   const fixture = await setup(page, 'ADMIN');
   await page.goto(adminPath);
-  await page.getByLabel('Ngày tạo từ', { exact: true }).fill('2026-12-01T00:00');
+  await page.getByLabel('Ngày tạo từ', { exact: true }).fill('2026-12-01');
   await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
   await expect(page.getByText('Vui lòng chọn mốc kết thúc.', { exact: true })).toBeVisible();
-  await page.getByLabel('Ngày tạo đến', { exact: true }).fill('2026-12-03T00:00');
+  await page.getByLabel('Ngày tạo đến', { exact: true }).fill('2026-12-03');
   await page.getByRole('button', { name: 'Áp dụng bộ lọc' }).click();
   await expect.poll(() => fixture.reads.at(-1)?.searchParams.get('end')).toBe(new Date('2026-12-03T00:00').toISOString());
   expect(fixture.reads.at(-1)?.searchParams.get('hotelId')).toBe(hotelId);
@@ -103,8 +103,10 @@ for (const role of ['MANAGER', 'ADMIN']) {
     expect(fixture.reads.at(-1)?.searchParams.get('status')).toBe('PENDING');
     expect(fixture.reads.at(-1)?.searchParams.get('page')).toBe('1');
     expect(new URL(page.url()).pathname).toBe(path);
-    await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue('2026-12-04T00:00');
-    await expect(page.getByLabel('Ngày tạo đến', { exact: true })).toHaveValue('2026-12-05T00:00');
+    await expect(page.getByLabel('Ngày tạo từ', { exact: true })).toHaveValue('2026-12-04');
+    await expect(page.getByLabel('Ngày tạo đến', { exact: true })).toHaveValue('2026-12-05');
+    await expect(page.getByRole('textbox', { name: 'Giờ tạo từ (24 giờ)', exact: true })).toHaveValue('00:00');
+    await expect(page.getByRole('textbox', { name: 'Giờ tạo đến (24 giờ)', exact: true })).toHaveValue('00:00');
     expect(fixture.writes).toEqual([]);
   });
 }
@@ -149,5 +151,6 @@ for (const width of [375, 768, 1440]) {
     await expect(page.locator('.booking-statistics-summary dd').first()).toHaveText('18');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/booking-statistics-${width}.png`, fullPage: false });
+    await page.getByRole('form', { name: 'Lọc booking khách sạn' }).screenshot({ path: `test-results/booking-filter-24h-${width}.png` });
   });
 }
