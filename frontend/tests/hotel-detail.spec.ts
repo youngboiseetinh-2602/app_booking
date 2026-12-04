@@ -20,7 +20,9 @@ test.beforeEach(async ({ page }) => {
 
 test('detail loads hotel and room types through getHotelDetail alongside public reviews', async ({ page }) => {
   const requests: string[] = [];
+  const reviewRequests: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/hotels/')) requests.push(request.url()); });
+  page.on('request', request => { if (request.url().includes('/api/reviews/hotel/')) reviewRequests.push(request.url()); });
   await page.goto(detailPath);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(hotel.name);
   await expect(page).toHaveTitle(`${hotel.name} · Lá Stay`);
@@ -31,8 +33,9 @@ test('detail loads hotel and room types through getHotelDetail alongside public 
   await expect(card).toContainText('75.000');
   await expect(card).toContainText('Tối đa 2 khách');
   await expect(page.getByRole('link', { name: 'Đặt phòng tại đây', exact: true })).toHaveAttribute('href', `/dat-phong?hotelId=${hotel.id}`);
-  // StrictMode may start and abort the first effect before repeating it in development.
-  expect(new Set(requests).size).toBe(1);
+  await expect(page.getByRole('heading', { name: 'Chưa có đánh giá nào', exact: true })).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(reviewRequests).toHaveLength(1);
   expect(new URL(requests[0] || '').pathname).toBe(`/api/hotels/${hotel.id}`);
   expect(new URL(requests[0] || '').searchParams.get('page')).toBe('1');
 });
