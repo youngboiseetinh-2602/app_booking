@@ -9,6 +9,8 @@ import { DataSource, EntitySchema, SelectQueryBuilder } from 'typeorm';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { Booking } from '../bookings/entities/booking.entity';
 import type { Hotel } from '../hotels/entities/hotel.entity';
+import type { RoomType } from '../room-types/entities/room-type.entity';
+import type { Room } from '../rooms/entities/room.entity';
 import { BookingStatus } from '../common/enums/booking-status.enum';
 import { Role } from '../common/enums/role.enum';
 import { OrderedValidationPipe } from '../common/pipes/ordered-validation.pipe';
@@ -82,7 +84,7 @@ describe('Booking statistics', () => {
             passwordHash: { type: String },
           },
         }),
-        new EntitySchema({
+        new EntitySchema<RoomType>({
           name: 'ReportType',
           columns: {
             id: { type: 'uuid', primary: true },
@@ -97,7 +99,7 @@ describe('Booking statistics', () => {
             },
           },
         }),
-        new EntitySchema({
+        new EntitySchema<Room>({
           name: 'ReportRoom',
           columns: {
             id: { type: 'uuid', primary: true },
@@ -107,7 +109,7 @@ describe('Booking statistics', () => {
             roomType: { type: 'many-to-one', target: 'ReportType' },
           },
         }),
-        new EntitySchema({
+        new EntitySchema<Booking>({
           name: 'Booking',
           target: bookingEntity,
           columns: {
