@@ -2,6 +2,7 @@ import {
   Check,
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -10,6 +11,8 @@ import { Hotel } from '../../hotels/entities/hotel.entity';
 import { User } from '../../users/entities/user.entity';
 
 @Entity('reviews')
+@Index('idx_reviews_hotel_id', ['hotelId', 'id'])
+@Index('idx_reviews_user_id', ['userId', 'id'])
 @Check('CHK_reviews_star_rate', '"starRate" BETWEEN 1 AND 5')
 export class Review {
   @PrimaryGeneratedColumn('uuid')

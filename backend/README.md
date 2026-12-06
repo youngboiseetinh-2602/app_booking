@@ -47,6 +47,22 @@ Chạy trong **thư mục `backend`**:
 
 Schema được quản lý bằng migration trong `src/database/migrations/`; `synchronize: false`, backend local không tự chạy migration khi khởi động. Migration phục vụ CLI qua `src/database/data-source.ts`; bản Docker dùng DataSource/migration đã biên dịch trong `dist/`.
 
+Migration `1796518800000-AddQueryIndexes` bổ sung các index ghép theo truy vấn hiện tại; database đã có dữ liệu cần chạy `npm.cmd run migration:run` để áp dụng.
+
+| Index | Cột theo thứ tự | Truy vấn được hỗ trợ |
+| --- | --- | --- |
+| `idx_bookings_user_created` | `userId, createdAt, id` | Lịch sử booking cá nhân, mới nhất trước |
+| `idx_bookings_room_created` | `roomId, createdAt, id` | Liên kết booking theo phòng và lọc ngày tạo trong báo cáo khách sạn |
+| `idx_bookings_status_end` | `status, endTime` | Quét booking PENDING/ACCEPT đã quá giờ trả phòng |
+| `idx_hotels_name` | `name, id` | Phân trang danh sách khách sạn theo tên |
+| `idx_room_types_hotel_name` | `hotelId, name, id` | Danh sách loại phòng và liên kết theo khách sạn |
+| `idx_rooms_type_name` | `roomTypeId, name, id` | Danh sách phòng theo loại phòng, sắp xếp tên |
+| `idx_reviews_hotel_id` | `hotelId, id` | Phân trang đánh giá của khách sạn |
+| `idx_reviews_user_id` | `userId, id` | Phân trang đánh giá của người đăng nhập |
+| `idx_users_hotel_role_username` | `hotelId, role, username, id` | Danh sách STAFF của khách sạn và lọc tài khoản theo khách sạn/vai trò |
+
+Các index B-tree trên đặt cột lọc bằng trước cột sắp xếp hoặc khoảng thời gian. PostgreSQL có thể quét ngược index để phục vụ `createdAt DESC, id DESC` hoặc `id DESC` khi các cột đứng trước được lọc bằng. Index `idx_bookings_room_created` hỗ trợ lọc theo từng phòng; báo cáo nhiều phòng vẫn có thể cần sắp xếp kết quả chung. Giữ các index kiểm tra trùng lịch hiện có; không tạo lại index cho khóa chính, `username` hay `email` đã có ràng buộc UNIQUE. Index sắp xếp tên không tối ưu tìm chuỗi con `ILIKE '%...%'`. Hiệu năng thực tế cần đo bằng `EXPLAIN (ANALYZE, BUFFERS)` trên dữ liệu đại diện; index cũng tăng chi phí ghi và dung lượng lưu trữ.
+
 Seed trong `src/database/seeds/` tạo 5 khách sạn, 25 loại phòng, 100 phòng và 4 tài khoản trên database mới; không tạo booking/đánh giá. Chi tiết khách sạn và tài khoản xem [hướng dẫn seed](../README.md#migration-seed-và-tài-khoản-demo).
 
 Các tài khoản `admin_demo`, `customer_demo`, `manager_demo`, `staff_demo` mặc định có mật khẩu `Demo@123456`. MANAGER/STAFF được gắn với The Aurora Hotel tại Hà Nội. `SEED_USER_PASSWORD` tùy chọn chỉ áp dụng khi tạo tài khoản mới, yêu cầu 8–128 ký tự.

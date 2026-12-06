@@ -13,6 +13,7 @@ import { RoomType } from '../../room-types/entities/room-type.entity';
 
 @Entity('rooms')
 @Index('idx_rooms_type_status', ['roomTypeId', 'status'])
+@Index('idx_rooms_type_name', ['roomTypeId', 'name', 'id'])
 export class Room {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

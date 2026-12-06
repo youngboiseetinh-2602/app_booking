@@ -2,6 +2,7 @@ import {
   Check,
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToMany,
@@ -14,6 +15,7 @@ import { Hotel } from '../../hotels/entities/hotel.entity';
 import { Review } from '../../reviews/entities/review.entity';
 
 @Entity('users')
+@Index('idx_users_hotel_role_username', ['hotelId', 'role', 'username', 'id'])
 @Check(
   'CHK_users_role_hotel_id',
   `("role" IN ('${Role.STAFF}', '${Role.MANAGER}') AND "hotelId" IS NOT NULL) OR ("role" IN ('${Role.CUSTOMER}', '${Role.ADMIN}') AND "hotelId" IS NULL)`,

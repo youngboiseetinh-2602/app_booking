@@ -2,6 +2,7 @@ import {
   Check,
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToMany,
@@ -11,6 +12,7 @@ import { Hotel } from '../../hotels/entities/hotel.entity';
 import { Room } from '../../rooms/entities/room.entity';
 
 @Entity('room_types')
+@Index('idx_room_types_hotel_name', ['hotelId', 'name', 'id'])
 @Check('CHK_room_types_capacity', '"capacity" > 0')
 @Check('CHK_room_types_price_per_hour', '"pricePerHour" >= 0')
 export class RoomType {

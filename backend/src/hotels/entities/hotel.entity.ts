@@ -2,6 +2,7 @@ import {
   Check,
   Column,
   Entity,
+  Index,
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
@@ -11,6 +12,7 @@ import { RoomType } from '../../room-types/entities/room-type.entity';
 import { User } from '../../users/entities/user.entity';
 
 @Entity('hotels')
+@Index('idx_hotels_name', ['name', 'id'])
 @Check('CHK_hotels_free_cancellation_hours', '"freeCancellationHours" >= 0')
 @Check(
   'CHK_hotels_cancellation_fee_percent',
