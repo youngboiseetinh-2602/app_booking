@@ -2,6 +2,8 @@
 
 Lá Stay là ứng dụng đặt phòng theo giờ cho nhiều khách sạn. Khách hàng có thể tìm khách sạn, tra phòng trống, gửi yêu cầu đặt phòng, theo dõi booking và viết đánh giá. Nhân viên xử lý booking; quản lý vận hành khách sạn, phòng và nhân sự; quản trị viên quản lý khách sạn và tài khoản toàn hệ thống.
 
+**URL giao diện local:** [http://127.0.0.1:5173](http://127.0.0.1:5173) — mở sau khi chạy `npm.cmd run dev` tại thư mục gốc. Nếu chạy bằng Docker, dùng [http://localhost:8080](http://localhost:8080) (hoặc cổng `APP_PORT` đã cấu hình).
+
 ## Mục lục
 
 - [Công nghệ và cấu trúc](#công-nghệ-và-cấu-trúc)
@@ -277,21 +279,28 @@ Danh sách tài khoản của ADMIN lọc `role`, `status`, `hotelId` theo **AND
 
 ## Các trang giao diện
 
-| Đường dẫn | Nội dung |
-| --- | --- |
-| `/` | Khám phá khách sạn |
-| `/dang-ky`, `/dang-nhap` | Đăng ký CUSTOMER, đăng nhập |
-| `/khach-san/:hotelId` | Chi tiết khách sạn, loại phòng và đánh giá |
-| `/dat-phong` | Tìm khách sạn, tra phòng trống và đặt phòng |
-| `/lich-su-dat-phong` | Booking cá nhân và hủy đơn |
-| `/danh-gia-cua-toi`, `/tai-khoan` | Đánh giá cá nhân, hồ sơ |
-| `/nhan-vien/booking`, `/nhan-vien/phong` | STAFF xử lý booking, cập nhật phòng |
-| `/quan-ly/khach-san`, `/quan-ly/phong`, `/quan-ly/nhan-vien` | MANAGER quản lý khách sạn, loại phòng/phòng, STAFF |
-| `/quan-ly/thong-ke` | MANAGER xem thống kê booking |
-| `/quan-tri/khach-san` | ADMIN tìm và tạo khách sạn |
-| `/quan-tri/khach-san/:hotelId` | ADMIN sửa khách sạn, tạo MANAGER |
-| `/quan-tri/khach-san/:hotelId/thong-ke` | ADMIN xem thống kê khách sạn được chọn |
-| `/quan-tri/nguoi-dung` | ADMIN lọc và bật/tắt tài khoản |
+Các link dưới đây dùng URL local khi chạy `npm.cmd run dev`. Với Docker, thay `http://127.0.0.1:5173` bằng `http://localhost:8080` (hoặc cổng `APP_PORT`). Các trang cá nhân/quản lý yêu cầu đăng nhập đúng vai trò; thay `:hotelId` bằng UUID khách sạn thực tế khi mở trang chi tiết.
+
+| Trang | URL giao diện local | Nội dung |
+| --- | --- | --- |
+| Trang chủ | [http://127.0.0.1:5173/](http://127.0.0.1:5173/) | Khám phá khách sạn |
+| Đăng ký | [http://127.0.0.1:5173/dang-ky](http://127.0.0.1:5173/dang-ky) | Đăng ký CUSTOMER |
+| Đăng nhập | [http://127.0.0.1:5173/dang-nhap](http://127.0.0.1:5173/dang-nhap) | Đăng nhập |
+| Chi tiết khách sạn | `http://127.0.0.1:5173/khach-san/:hotelId` | Loại phòng và đánh giá của khách sạn |
+| Đặt phòng | [http://127.0.0.1:5173/dat-phong](http://127.0.0.1:5173/dat-phong) | Tìm khách sạn, tra phòng trống và đặt phòng |
+| Lịch sử đặt phòng | [http://127.0.0.1:5173/lich-su-dat-phong](http://127.0.0.1:5173/lich-su-dat-phong) | Booking cá nhân và hủy đơn |
+| Đánh giá của tôi | [http://127.0.0.1:5173/danh-gia-cua-toi](http://127.0.0.1:5173/danh-gia-cua-toi) | Đánh giá cá nhân |
+| Tài khoản | [http://127.0.0.1:5173/tai-khoan](http://127.0.0.1:5173/tai-khoan) | Xem/sửa hồ sơ cá nhân |
+| Booking nhân viên | [http://127.0.0.1:5173/nhan-vien/booking](http://127.0.0.1:5173/nhan-vien/booking) | STAFF xử lý booking |
+| Phòng nhân viên | [http://127.0.0.1:5173/nhan-vien/phong](http://127.0.0.1:5173/nhan-vien/phong) | STAFF cập nhật phòng |
+| Khách sạn quản lý | [http://127.0.0.1:5173/quan-ly/khach-san](http://127.0.0.1:5173/quan-ly/khach-san) | MANAGER quản lý khách sạn |
+| Phòng quản lý | [http://127.0.0.1:5173/quan-ly/phong](http://127.0.0.1:5173/quan-ly/phong) | MANAGER quản lý loại phòng/phòng |
+| Nhân viên khách sạn | [http://127.0.0.1:5173/quan-ly/nhan-vien](http://127.0.0.1:5173/quan-ly/nhan-vien) | MANAGER quản lý STAFF |
+| Thống kê quản lý | [http://127.0.0.1:5173/quan-ly/thong-ke](http://127.0.0.1:5173/quan-ly/thong-ke) | MANAGER xem thống kê booking |
+| Quản trị khách sạn | [http://127.0.0.1:5173/quan-tri/khach-san](http://127.0.0.1:5173/quan-tri/khach-san) | ADMIN tìm và tạo khách sạn |
+| Chi tiết quản trị khách sạn | `http://127.0.0.1:5173/quan-tri/khach-san/:hotelId` | ADMIN sửa khách sạn, tạo MANAGER |
+| Thống kê quản trị khách sạn | `http://127.0.0.1:5173/quan-tri/khach-san/:hotelId/thong-ke` | ADMIN xem thống kê khách sạn được chọn |
+| Quản trị người dùng | [http://127.0.0.1:5173/quan-tri/nguoi-dung](http://127.0.0.1:5173/quan-tri/nguoi-dung) | ADMIN lọc và bật/tắt tài khoản |
 
 ## API chính
 
