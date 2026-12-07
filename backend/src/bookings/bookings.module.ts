@@ -8,9 +8,13 @@ import { RoomType } from '../room-types/entities/room-type.entity';
 import { Hotel } from '../hotels/entities/hotel.entity';
 import { Room } from '../rooms/entities/room.entity';
 import { BookingsPolicy } from '../authorization/policies/bookings.policy';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Booking, RoomType, Hotel, Room])],
+  imports: [
+    TypeOrmModule.forFeature([Booking, RoomType, Hotel, Room]),
+    NotificationsModule,
+  ],
   controllers: [BookingsController],
   providers: [BookingsService, BookingsPolicy, BookingExpirationService],
 })

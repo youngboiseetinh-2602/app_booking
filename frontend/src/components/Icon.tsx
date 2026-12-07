@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
   chart: 'M4 3v18h17M8 17v-4m5 4V8m5 9V5',
   star: 'm12 3 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L2.9 9.6l6.3-.9L12 3Z',
   leaf: 'M5 19C1 7 12 2 21 3c1 11-6 19-16 16Zm0 0L17 7',

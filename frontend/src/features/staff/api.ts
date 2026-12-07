@@ -7,6 +7,7 @@ export interface BookingFilters { page: number; status: BookingStatus | ''; star
 export interface HotelBookings { bookings: PersonalBooking[]; total: number }
 export interface StaffRoom { id: string; roomTypeId: string; name: string; status: 'ACTIVE' | 'INACTIVE' }
 export interface RoomUpdate { name?: string; status?: 'ACTIVE' | 'INACTIVE' }
+export interface BookingDecisionInput { status: 'ACCEPT' | 'CANCEL'; title: string; message: string }
 
 export function isBookingStatus(value: string): value is BookingStatus {
   return value === 'PENDING' || value === 'ACCEPT' || value === 'CANCEL' || value === 'EXPIRED';
@@ -27,8 +28,8 @@ export async function getHotelBookings(hotelId: string, filters: BookingFilters,
   return { bookings, total: data.total };
 }
 
-export async function decideBooking(bookingId: string, status: 'ACCEPT' | 'CANCEL', token: string, signal: AbortSignal): Promise<string> {
-  const data = await request(`/bookings/${encodeURIComponent(bookingId)}/status`, { method: 'PATCH', body: { status }, token, signal });
+export async function decideBooking(bookingId: string, input: BookingDecisionInput, token: string, signal: AbortSignal): Promise<string> {
+  const data = await request(`/bookings/${encodeURIComponent(bookingId)}/status`, { method: 'PATCH', body: input, token, signal });
   if (typeof data !== 'string' || !data.trim()) invalidResponse();
   return data;
 }

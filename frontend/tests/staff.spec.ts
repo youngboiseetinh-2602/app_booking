@@ -11,6 +11,7 @@ const bookingsPath = '/nhan-vien/booking';
 const roomsPath = '/nhan-vien/phong';
 const selectedRoomsPath = `${roomsPath}?roomTypeId=${typeId}`;
 const staff = { id: 'staff-user', username: 'nhanvien', fullName: 'Nguyễn Nhân Viên', email: 'staff@example.com', phone: null, role: 'STAFF', status: 'ACTIVE', hotelId };
+const notificationInput = { title: 'Thông báo từ nhân viên', message: 'Nội dung nhân viên nhập cho khách hàng.' };
 const hotel = { id: hotelId, name: 'Khách sạn nhân viên', city: 'Hà Nội', address: '12 Phố Kiểm Thử', phone: '0901234567', description: 'Dữ liệu kiểm thử.', status: 'ACTIVE', freeCancellationHours: 24, cancellationFeePercent: 30 };
 const type = { id: typeId, hotelId, name: 'Phòng đôi', description: null, capacity: 2, pricePerHour: 50_000, isActive: true };
 const room = { id: roomId, roomTypeId: typeId, name: 'Phòng 101', status: 'ACTIVE' };
@@ -21,6 +22,11 @@ const booking = { id: bookingId, userId: 'customer-user', userName: 'Trần Khá
 
 async function authenticate(page: Page): Promise<void> {
   await page.addInitScript(() => sessionStorage.setItem('la-stay:session', JSON.stringify({ token: 'staff-test-token', expiresAt: Date.now() + 3_600_000 })));
+}
+
+async function fillBookingNotification(page: Page): Promise<void> {
+  await page.getByLabel('Tiêu đề thông báo', { exact: true }).fill(notificationInput.title);
+  await page.getByLabel('Nội dung thông báo', { exact: true }).fill(notificationInput.message);
 }
 
 async function fillCreatedAt(page: Page, bound: 'từ' | 'đến', value: string): Promise<void> {
@@ -248,7 +254,7 @@ for (const decision of ['ACCEPT', 'CANCEL']) {
     await page.route(`**/api/bookings/${bookingId}/status`, async route => {
       writes++;
       expect(route.request().method()).toBe('PATCH');
-      expect(route.request().postDataJSON()).toEqual({ status: decision });
+      expect(route.request().postDataJSON()).toEqual({ status: decision, ...notificationInput });
       expect(route.request().headers().authorization).toBe('Bearer staff-test-token');
       await gate;
       current = { ...current, status: decision };
@@ -258,12 +264,24 @@ for (const decision of ['ACCEPT', 'CANCEL']) {
     const action = page.getByRole('button', { name: decision === 'ACCEPT' ? 'Duyệt yêu cầu' : 'Từ chối yêu cầu', exact: true });
     await action.click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('button', { name: 'Quay lại', exact: true })).toBeFocused();
+    await expect(dialog.getByLabel('Tiêu đề thông báo', { exact: true })).toBeFocused();
     expect(writes).toBe(0);
     await page.keyboard.press('Escape');
     await expect(action).toBeFocused();
     await action.click();
     if (decision === 'CANCEL') await expect(dialog).toContainText('không thu phí hủy');
+    await expect(dialog.getByLabel('Tiêu đề thông báo', { exact: true })).toHaveValue('');
+    await expect(dialog.getByLabel('Nội dung thông báo', { exact: true })).toHaveValue('');
+    await dialog.getByRole('button', { name: decision === 'ACCEPT' ? 'Xác nhận duyệt' : 'Xác nhận từ chối', exact: true }).click();
+    await expect(dialog.getByText('Vui lòng nhập tiêu đề thông báo.', { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel('Tiêu đề thông báo', { exact: true })).toBeFocused();
+    expect(writes).toBe(0);
+    await dialog.getByLabel('Tiêu đề thông báo', { exact: true }).fill(notificationInput.title);
+    await dialog.getByRole('button', { name: decision === 'ACCEPT' ? 'Xác nhận duyệt' : 'Xác nhận từ chối', exact: true }).click();
+    await expect(dialog.getByText('Vui lòng nhập nội dung thông báo.', { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel('Nội dung thông báo', { exact: true })).toBeFocused();
+    expect(writes).toBe(0);
+    await dialog.getByLabel('Nội dung thông báo', { exact: true }).fill(notificationInput.message);
     await dialog.getByRole('button', { name: decision === 'ACCEPT' ? 'Xác nhận duyệt' : 'Xác nhận từ chối', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Đang xử lý…', exact: true })).toBeDisabled();
     await page.keyboard.press('Escape');
@@ -284,6 +302,7 @@ for (const status of [403, 404, 409]) {
     await page.route(`**/api/bookings/${bookingId}/status`, route => { processed = true; return route.fulfill({ status, json: { message: `Không được xử lý: ${status}` } }); });
     await page.goto(bookingsPath);
     await page.getByRole('button', { name: 'Duyệt yêu cầu', exact: true }).click();
+    await fillBookingNotification(page);
     await page.getByRole('button', { name: 'Xác nhận duyệt', exact: true }).click();
     await expect(page.locator('.feedback[role="alert"]')).toContainText(`Không được xử lý: ${status}`);
     await expect(page.getByRole('article')).toContainText('Đã duyệt');
@@ -299,6 +318,7 @@ test('an uncertain booking response is checked by GET without retrying PATCH', a
   await page.route(`**/api/bookings/${bookingId}/status`, route => { writes++; processed = true; return route.abort('failed'); });
   await page.goto(bookingsPath);
   await page.getByRole('button', { name: 'Duyệt yêu cầu', exact: true }).click();
+  await fillBookingNotification(page);
   await page.getByRole('button', { name: 'Xác nhận duyệt', exact: true }).click();
   await expect(page.locator('.feedback[role="alert"]')).toContainText('Chưa xác định được kết quả');
   await expect(page.getByRole('article')).toContainText('Đã duyệt');
@@ -498,6 +518,9 @@ for (const width of [320, 375, 768, 1440]) {
     await page.screenshot({ path: testInfo.outputPath(`staff-bookings-${width}.png`), fullPage: true });
     await page.getByRole('button', { name: 'Từ chối yêu cầu', exact: true }).click();
     expect(await page.getByRole('dialog').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(page.getByLabel('Tiêu đề thông báo', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Nội dung thông báo', { exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`staff-decision-${width}.png`), fullPage: true });
     await page.keyboard.press('Escape');
     if (width < 1100) await page.getByRole('button', { name: 'Mở menu điều hướng' }).click();
     await page.getByRole('navigation', { name: 'Điều hướng tài khoản' }).getByRole('link', { name: 'Quản lý phòng', exact: true }).click();
