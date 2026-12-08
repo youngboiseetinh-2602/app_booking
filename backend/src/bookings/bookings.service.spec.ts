@@ -33,6 +33,8 @@ import type { RoomType } from '../room-types/entities/room-type.entity';
 import type { Hotel } from '../hotels/entities/hotel.entity';
 import { RoomStatus } from '../common/enums/room-status.enum';
 import { HotelStatus } from '../common/enums/hotel-status.enum';
+import type { NotificationsService } from '../notifications/notifications.service';
+import { CreateNotificationDto } from '../notifications/dto/createNotification.dto';
 
 jest.unstable_mockModule('../rooms/entities/room.entity', () => ({
   Room: class Room {},
@@ -47,6 +49,15 @@ jest.unstable_mockModule('../hotels/entities/hotel.entity', () => ({
 jest.unstable_mockModule('./entities/booking.entity', () => ({
   Booking: class Booking {},
 }));
+jest.unstable_mockModule('../users/entities/user.entity', () => ({
+  User: class User {},
+}));
+jest.unstable_mockModule(
+  '../notifications/entities/notification.entity',
+  () => ({
+    Notification: class Notification {},
+  }),
+);
 
 class MetadataDataSource extends DataSource {
   async prepareEntities(): Promise<void> {
@@ -61,11 +72,17 @@ describe('BookingsService.getMyBooking', (): void => {
   let RoomEntity: typeof import('../rooms/entities/room.entity').Room;
   let RoomTypeEntity: typeof import('../room-types/entities/room-type.entity').RoomType;
   let HotelEntity: typeof import('../hotels/entities/hotel.entity').Hotel;
+  let NotificationEntity: typeof import('../notifications/entities/notification.entity').Notification;
+  let UserEntity: typeof import('../users/entities/user.entity').User;
+  let NotificationService: typeof import('../notifications/notifications.service').NotificationsService;
+  let notificationsService: NotificationsService;
   let roomTypesRepository: Repository<RoomType>;
   let hotelsRepository: Repository<Hotel>;
   let roomsRepository: Repository<Room>;
   const find = jest.fn<Repository<Booking>['find']>();
   const findAndCount = jest.fn<Repository<Booking>['findAndCount']>();
+  const createNotification =
+    jest.fn<NotificationsService['createNotification']>();
   const context: AuthenticationContext<AuthenticatedUser> =
     new AuthenticationContext<AuthenticatedUser>();
   const currentUser: AuthenticatedUser = {
@@ -101,6 +118,13 @@ describe('BookingsService.getMyBooking', (): void => {
       await import('../room-types/entities/room-type.entity.js')
     ).RoomType;
     HotelEntity = (await import('../hotels/entities/hotel.entity.js')).Hotel;
+    NotificationEntity = (
+      await import('../notifications/entities/notification.entity.js')
+    ).Notification;
+    UserEntity = (await import('../users/entities/user.entity.js')).User;
+    NotificationService = (
+      await import('../notifications/notifications.service.js')
+    ).NotificationsService;
   });
 
   beforeEach((): void => {
@@ -108,6 +132,8 @@ describe('BookingsService.getMyBooking', (): void => {
     find.mockResolvedValue([]);
     findAndCount.mockReset();
     findAndCount.mockResolvedValue([[], 0]);
+    createNotification.mockReset();
+    createNotification.mockResolvedValue('tạo thông báo thành công');
     const manager: EntityManager = new EntityManager(
       new DataSource({ type: 'postgres' }),
     );
@@ -116,6 +142,14 @@ describe('BookingsService.getMyBooking', (): void => {
     roomTypesRepository = manager.getRepository(RoomTypeEntity);
     hotelsRepository = manager.getRepository(HotelEntity);
     roomsRepository = manager.getRepository(RoomEntity);
+    notificationsService = new NotificationService(
+      manager.getRepository(NotificationEntity),
+      manager.getRepository(UserEntity),
+      context,
+    );
+    jest
+      .spyOn(notificationsService, 'createNotification')
+      .mockImplementation(createNotification);
     jest.spyOn(repository, 'find').mockImplementation(find);
     jest.spyOn(repository, 'findAndCount').mockImplementation(findAndCount);
     service = new Service(
@@ -124,6 +158,7 @@ describe('BookingsService.getMyBooking', (): void => {
       hotelsRepository,
       roomsRepository,
       context,
+      notificationsService,
     );
   });
 
@@ -346,6 +381,7 @@ describe('BookingsService.getMyBooking', (): void => {
         hotelsRepository,
         roomsRepository,
         context,
+        notificationsService,
       );
     });
 
@@ -504,6 +540,7 @@ describe('BookingsService.getMyBooking', (): void => {
       repository = manager.getRepository(BookingEntity);
       room = new RoomEntity();
       room.id = dto.roomId;
+      room.name = '101';
       room.roomTypeId = 'room-type';
       room.status = RoomStatus.ACTIVE;
       roomType = new RoomTypeEntity();
@@ -544,6 +581,7 @@ describe('BookingsService.getMyBooking', (): void => {
         hotelsRepository,
         roomsRepository,
         context,
+        notificationsService,
       );
     });
 
@@ -997,6 +1035,10 @@ describe('BookingsService.getMyBooking', (): void => {
     describe('updateBookingStatus', (): void => {
       let booking: Booking;
       let findBooking: jest.SpiedFunction<Repository<Booking>['findOne']>;
+      const notificationDto: CreateNotificationDto = {
+        title: 'Thông báo do staff nhập',
+        message: 'Nội dung do staff nhập khi xử lý đơn',
+      };
       const staff: AuthenticatedUser = {
         id: 'staff-id',
         username: 'staff',
@@ -1023,7 +1065,7 @@ describe('BookingsService.getMyBooking', (): void => {
 
       function update(status: BookingStatus): Promise<string> {
         return context.run({ user: staff }, (): Promise<string> =>
-          service.updateBookingStatus(booking.id, status),
+          service.updateBookingStatus(booking.id, status, notificationDto),
         );
       }
 
@@ -1080,7 +1122,42 @@ describe('BookingsService.getMyBooking', (): void => {
         expect(booking.userId).toBe(currentUser.id);
         expect(booking.totalPrice).toBe(200000);
         expect(booking.cancelledAt).toBeNull();
+        expect(createNotification).toHaveBeenCalledTimes(1);
+        expect(createNotification).toHaveBeenCalledWith(
+          booking.userId,
+          notificationDto,
+          manager,
+        );
       });
+
+      it.each([BookingStatus.ACCEPT, BookingStatus.CANCEL])(
+        'does not create duplicate notifications when staff retries status %s',
+        async (status: BookingStatus): Promise<void> => {
+          await update(status);
+          await expect(update(status)).rejects.toBeInstanceOf(
+            ConflictException,
+          );
+          expect(createNotification).toHaveBeenCalledTimes(1);
+        },
+      );
+
+      it.each([BookingStatus.ACCEPT, BookingStatus.CANCEL])(
+        'propagates notification failure through the booking transaction for %s',
+        async (status: BookingStatus): Promise<void> => {
+          const error: Error = new Error('Notification insert failed');
+          createNotification.mockRejectedValue(error);
+          await expect(update(status)).rejects.toBe(error);
+          expect(transaction).toHaveBeenCalledWith(
+            'READ COMMITTED',
+            expect.any(Function),
+          );
+          expect(createNotification).toHaveBeenCalledWith(
+            booking.userId,
+            expect.anything(),
+            manager,
+          );
+        },
+      );
 
       it('cancels pending booking with a timestamp and no customer cancellation fee', async (): Promise<void> => {
         await update(BookingStatus.CANCEL);
@@ -1088,11 +1165,21 @@ describe('BookingsService.getMyBooking', (): void => {
         expect(booking.cancelledAt).toBeInstanceOf(Date);
         expect(booking.cancellationFee).toBe(0);
         expect(booking.totalPrice).toBe(200000);
+        expect(createNotification).toHaveBeenCalledTimes(1);
+        expect(createNotification).toHaveBeenCalledWith(
+          booking.userId,
+          notificationDto,
+          manager,
+        );
       });
 
       it('requires authentication', async (): Promise<void> => {
         await expect(
-          service.updateBookingStatus(booking.id, BookingStatus.ACCEPT),
+          service.updateBookingStatus(
+            booking.id,
+            BookingStatus.ACCEPT,
+            notificationDto,
+          ),
         ).rejects.toThrow();
         expect(transaction).not.toHaveBeenCalled();
       });
@@ -1102,7 +1189,11 @@ describe('BookingsService.getMyBooking', (): void => {
         async (role: Role): Promise<void> => {
           await expect(
             context.run({ user: { ...staff, role } }, (): Promise<string> =>
-              service.updateBookingStatus(booking.id, BookingStatus.ACCEPT),
+              service.updateBookingStatus(
+                booking.id,
+                BookingStatus.ACCEPT,
+                notificationDto,
+              ),
             ),
           ).rejects.toBeInstanceOf(ForbiddenException);
           expect(transaction).not.toHaveBeenCalled();
@@ -1114,7 +1205,11 @@ describe('BookingsService.getMyBooking', (): void => {
           context.run(
             { user: { ...staff, hotelId: null } },
             (): Promise<string> =>
-              service.updateBookingStatus(booking.id, BookingStatus.ACCEPT),
+              service.updateBookingStatus(
+                booking.id,
+                BookingStatus.ACCEPT,
+                notificationDto,
+              ),
           ),
         ).rejects.toBeInstanceOf(ForbiddenException);
         expect(transaction).not.toHaveBeenCalled();
@@ -1126,6 +1221,7 @@ describe('BookingsService.getMyBooking', (): void => {
           ForbiddenException,
         );
         expect(saveBooking).not.toHaveBeenCalled();
+        expect(createNotification).not.toHaveBeenCalled();
       });
 
       it('rejects missing bookings', async (): Promise<void> => {
@@ -1165,6 +1261,7 @@ describe('BookingsService.getMyBooking', (): void => {
         const error: Error = new Error('Database unavailable');
         saveBooking.mockRejectedValue(error);
         await expect(update(BookingStatus.ACCEPT)).rejects.toBe(error);
+        expect(createNotification).not.toHaveBeenCalled();
       });
     });
   });

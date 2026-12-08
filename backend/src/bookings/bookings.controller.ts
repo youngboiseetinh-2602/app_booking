@@ -4,7 +4,6 @@ import {
   DefaultValuePipe,
   Get,
   Param,
-  ParseEnumPipe,
   ParseIntPipe,
   ParseUUIDPipe,
   Patch,
@@ -23,7 +22,7 @@ import { OverlapCheckDto } from './dto/overlapCheck.dto';
 import type { RoomResponeDto } from '../rooms/dto/roomRespone.dto';
 import { OrderedValidationPipe } from '../common/pipes/ordered-validation.pipe';
 import { BookingsPolicy } from '../authorization/policies/bookings.policy';
-import { BookingStatus } from '../common/enums/booking-status.enum';
+import { UpdateBookingStatusDto } from './dto/updateBookingStatus.dto';
 import { CancelBookingDto } from './dto/cancelBooking.dto';
 import type { CancellationQuoteDto } from './dto/cancellationQuote.dto';
 
@@ -56,9 +55,9 @@ export class BookingsController {
   @Patch(':id/status')
   updateBookingStatus(
     @Param('id', new ParseUUIDPipe()) bookingId: string,
-    @Body('status', new ParseEnumPipe(BookingStatus)) status: BookingStatus,
+    @Body(new OrderedValidationPipe()) dto: UpdateBookingStatusDto,
   ): Promise<string> {
-    return this.bookingsService.updateBookingStatus(bookingId, status);
+    return this.bookingsService.updateBookingStatus(bookingId, dto.status, dto);
   }
 
   @Authenticate()

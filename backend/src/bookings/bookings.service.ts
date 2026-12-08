@@ -37,6 +37,8 @@ import { Hotel } from '../hotels/entities/hotel.entity';
 import { calculatePaginationOffset } from '../common/utils/pagination.util';
 import { CancelBookingDto } from './dto/cancelBooking.dto';
 import { CancellationQuoteDto } from './dto/cancellationQuote.dto';
+import { NotificationsService } from '../notifications/notifications.service';
+import { CreateNotificationDto } from '../notifications/dto/createNotification.dto';
 import {
   createBookingResponseQuery,
   toBookingResponeDto,
@@ -54,6 +56,7 @@ export class BookingsService {
     @InjectRepository(Room)
     private readonly roomsRepository: Repository<Room>,
     private readonly authenticationContext: AuthenticationContext<AuthenticatedUser>,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   public async overlapCheck(
@@ -221,6 +224,7 @@ export class BookingsService {
   async updateBookingStatus(
     bookingId: string,
     status: BookingStatus,
+    notificationDto: CreateNotificationDto,
   ): Promise<string> {
     const staff: AuthenticatedUser = this.authenticationContext.requireUser();
     if (staff.role !== Role.STAFF || staff.hotelId === null) {
@@ -274,6 +278,11 @@ export class BookingsService {
           booking.cancellationFee = 0;
         }
         await repository.save(booking);
+        await this.notificationsService.createNotification(
+          booking.userId,
+          notificationDto,
+          manager,
+        );
       },
     );
     return 'Cập nhật trạng thái booking thành công';

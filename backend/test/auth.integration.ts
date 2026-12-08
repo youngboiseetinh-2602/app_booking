@@ -43,6 +43,7 @@ import { GlobalExceptionFilter } from '../src/common/filters/global-exception.fi
 import { BookingsModule } from '../src/bookings/bookings.module';
 import { Booking } from '../src/bookings/entities/booking.entity';
 import { BookingStatus } from '../src/common/enums/booking-status.enum';
+import { Notification } from '../src/notifications/entities/notification.entity';
 import { ReviewsModule } from '../src/reviews/reviews.module';
 import { Review } from '../src/reviews/entities/review.entity';
 import { Hotel } from '../src/hotels/entities/hotel.entity';
@@ -124,10 +125,15 @@ void describe('Library authentication with optional role authorization (no datab
     new DataSource({ type: 'postgres' }),
   );
   let bookingWrites: Booking[];
+  let notificationWrites: Notification[];
   const testSecret: string =
     'test-only-secret-never-use-in-production-123456789';
   const password: string = 'Test-password-123!';
   const userId: string = '8c1de0c4-d314-419b-9610-df2ba1677ae0';
+  const notificationInput = {
+    title: 'Tiêu đề staff tự nhập',
+    message: 'Nội dung staff tự nhập cho khách hàng',
+  };
 
   function sign(
     claims: JwtClaims,
@@ -436,6 +442,8 @@ void describe('Library authentication with optional role authorization (no datab
           return Promise.resolve(result);
         },
       })
+      .overrideProvider(getRepositoryToken(Notification))
+      .useValue(bookingManager.getRepository(Notification))
       .overrideProvider(getRepositoryToken(Room))
       .useValue({
         manager: {
@@ -725,6 +733,22 @@ void describe('Library authentication with optional role authorization (no datab
       })
       .overrideProvider(getRepositoryToken(User))
       .useValue({
+        existsBy: (where: {
+          id: string;
+          role?: Role;
+          hotelId?: string;
+        }): Promise<boolean> => {
+          for (const user of listedUsers) {
+            if (
+              user.id === where.id &&
+              (where.role === undefined || user.role === where.role) &&
+              (where.hotelId === undefined || user.hotelId === where.hotelId)
+            ) {
+              return Promise.resolve(true);
+            }
+          }
+          return Promise.resolve(false);
+        },
         findAndCount: (
           options: FindManyOptions<User>,
         ): Promise<[User[], number]> => {
@@ -855,6 +879,27 @@ void describe('Library authentication with optional role authorization (no datab
     userListReads = 0;
     userStatusWrites = 0;
     bookingWrites = [];
+    notificationWrites = [];
+    mock.method(
+      bookingManager.getRepository(User),
+      'existsBy',
+      (where: { id: string }): Promise<boolean> => {
+        for (const booking of bookings) {
+          if (booking.userId === where.id) {
+            return Promise.resolve(true);
+          }
+        }
+        return Promise.resolve(false);
+      },
+    );
+    mock.method(
+      bookingManager.getRepository(Notification),
+      'save',
+      (notification: Notification): Promise<Notification> => {
+        notificationWrites.push(notification);
+        return Promise.resolve(notification);
+      },
+    );
     const room: Room = new Room();
     room.id = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
     room.roomTypeId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
@@ -1256,7 +1301,7 @@ void describe('Library authentication with optional role authorization (no datab
     await request(server)
       .patch(`/bookings/${bookings[0].id}/status`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: BookingStatus.ACCEPT })
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
       .expect(200)
       .expect('Cập nhật trạng thái booking thành công');
     assert.equal(bookings[0].status, BookingStatus.ACCEPT);
@@ -1264,17 +1309,27 @@ void describe('Library authentication with optional role authorization (no datab
     await request(server)
       .patch(`/bookings/${bookings[1].id}/status`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: BookingStatus.CANCEL })
+      .send({ status: BookingStatus.CANCEL, ...notificationInput })
       .expect(200);
     assert.equal(bookings[1].status, BookingStatus.CANCEL);
     assert.equal(bookings[1].cancellationFee, 0);
     assert.ok(bookings[1].cancelledAt instanceof Date);
+    assert.equal(notificationWrites.length, 2);
+    assert.equal(notificationWrites[0].receiverId, bookings[0].userId);
+    assert.equal(notificationWrites[1].receiverId, bookings[1].userId);
+    assert.equal(notificationWrites[0].senderId, currentUser.id);
+    assert.equal(notificationWrites[1].senderId, currentUser.id);
+    for (const notification of notificationWrites) {
+      assert.equal(notification.title, notificationInput.title);
+      assert.equal(notification.message, notificationInput.message);
+    }
     await request(server)
       .patch(`/bookings/${bookings[0].id}/status`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: BookingStatus.CANCEL })
+      .send({ status: BookingStatus.CANCEL, ...notificationInput })
       .expect(409);
     assert.equal(bookingWrites.length, 2);
+    assert.equal(notificationWrites.length, 2);
   });
 
   void it('blocks overdue staff decisions while waiting for the background expiration sweep', async (): Promise<void> => {
@@ -1289,7 +1344,7 @@ void describe('Library authentication with optional role authorization (no datab
       await request(server)
         .patch(`/bookings/${booking.id}/status`)
         .set('Authorization', `Bearer ${token}`)
-        .send({ status })
+        .send({ status, ...notificationInput })
         .expect(409);
     }
     assert.equal(booking.status, BookingStatus.PENDING);
@@ -1324,7 +1379,7 @@ void describe('Library authentication with optional role authorization (no datab
     const url: string = `/bookings/${bookings[0].id}/status`;
     await request(server)
       .patch(url)
-      .send({ status: BookingStatus.ACCEPT })
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
       .expect(401);
     assert.ok(currentUser);
     const token: string = sign({ sub: userId, role: Role.STAFF });
@@ -1333,7 +1388,7 @@ void describe('Library authentication with optional role authorization (no datab
       await request(server)
         .patch(url)
         .set('Authorization', `Bearer ${token}`)
-        .send({ status: BookingStatus.ACCEPT })
+        .send({ status: BookingStatus.ACCEPT, ...notificationInput })
         .expect(403);
     }
     currentUser.role = Role.STAFF;
@@ -1341,19 +1396,19 @@ void describe('Library authentication with optional role authorization (no datab
     await request(server)
       .patch(url)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: BookingStatus.ACCEPT })
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
       .expect(403);
     currentUser.hotelId = userId;
     await request(server)
       .patch(url)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: BookingStatus.ACCEPT })
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
       .expect(403);
     currentUser.status = UserStatus.INACTIVE;
     await request(server)
       .patch(url)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: BookingStatus.ACCEPT })
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
       .expect(401);
     assert.equal(bookingWrites.length, 0);
   });
@@ -1376,7 +1431,7 @@ void describe('Library authentication with optional role authorization (no datab
       const response: request.Response = await request(server)
         .patch(`/bookings/${bookings[0].id}/status`)
         .set('Authorization', `Bearer ${token}`)
-        .send(input)
+        .send({ ...notificationInput, ...input })
         .expect(400);
       const body: unknown = response.body;
       assert.ok(typeof body === 'object' && body !== null);
@@ -1385,17 +1440,17 @@ void describe('Library authentication with optional role authorization (no datab
     await request(server)
       .patch('/bookings/invalid/status')
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: BookingStatus.ACCEPT })
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
       .expect(400);
     await request(server)
       .patch(`/bookings/${userId}/status`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: BookingStatus.ACCEPT })
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
       .expect(404);
     assert.equal(bookingWrites.length, 0);
   });
 
-  void it('updates only the status enum and ignores client supplied protected fields', async (): Promise<void> => {
+  void it('rejects protected fields and sends the supplied notification to the booking owner', async (): Promise<void> => {
     assert.ok(currentUser);
     currentUser.role = Role.STAFF;
     currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
@@ -1407,15 +1462,131 @@ void describe('Library authentication with optional role authorization (no datab
       .set('Authorization', `Bearer ${sign({ sub: userId })}`)
       .send({
         status: BookingStatus.ACCEPT,
+        ...notificationInput,
         userId: currentUser.hotelId,
         totalPrice: 0,
         cancellationFee: 100,
       })
+      .expect(400);
+    assert.equal(booking.status, BookingStatus.PENDING);
+    assert.equal(notificationWrites.length, 0);
+    await request(server)
+      .patch(`/bookings/${booking.id}/status`)
+      .set('Authorization', `Bearer ${sign({ sub: userId })}`)
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
       .expect(200);
     assert.equal(booking.status, BookingStatus.ACCEPT);
     assert.equal(booking.userId, ownerId);
     assert.equal(booking.totalPrice, totalPrice);
     assert.equal(booking.cancellationFee, 0);
+    assert.equal(notificationWrites.length, 1);
+    assert.equal(notificationWrites[0].receiverId, ownerId);
+    assert.equal(notificationWrites[0].senderId, currentUser.id);
+    assert.equal(notificationWrites[0].title, notificationInput.title);
+    assert.equal(notificationWrites[0].message, notificationInput.message);
+    await request(server)
+      .patch(`/bookings/${booking.id}/status`)
+      .set('Authorization', `Bearer ${sign({ sub: userId })}`)
+      .send({ status: BookingStatus.ACCEPT, ...notificationInput })
+      .expect(409);
+    assert.equal(notificationWrites.length, 1);
+  });
+
+  void it('validates staff notification content before changing booking status', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.STAFF;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId });
+    const invalidInputs = [
+      { title: undefined },
+      { title: '   ' },
+      { title: 123 },
+      { title: 'a'.repeat(256) },
+      { message: undefined },
+      { message: null },
+      { message: '  ' },
+      { message: 123 },
+      { receiverId: userId },
+      { senderId: userId },
+    ];
+    for (const status of [BookingStatus.ACCEPT, BookingStatus.CANCEL]) {
+      for (const fields of invalidInputs) {
+        await request(server)
+          .patch(`/bookings/${bookings[0].id}/status`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ status, ...notificationInput, ...fields })
+          .expect(400);
+      }
+    }
+    assert.equal(bookings[0].status, BookingStatus.PENDING);
+    assert.equal(bookingWrites.length, 0);
+    assert.equal(notificationWrites.length, 0);
+  });
+
+  void it('lets managers send personal notifications only to staff of their current hotel', async (): Promise<void> => {
+    assert.ok(currentUser);
+    currentUser.role = Role.MANAGER;
+    currentUser.hotelId = '19b2d2b7-fb63-4b05-a290-25af17a76529';
+    const token: string = sign({ sub: userId, role: Role.ADMIN });
+    const recipient: User = new User();
+    recipient.id = '27ab2c50-c5c6-42cf-928a-140143c0d8f2';
+    recipient.role = Role.STAFF;
+    recipient.hotelId = currentUser.hotelId;
+    listedUsers.push(recipient);
+    const url: string = `/notifications/${recipient.id}`;
+    for (const status of [UserStatus.ACTIVE, UserStatus.INACTIVE]) {
+      recipient.status = status;
+      await request(server)
+        .post(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send(notificationInput)
+        .expect(201)
+        .expect('tạo thông báo thành công');
+    }
+    assert.equal(notificationWrites.length, 2);
+    assert.equal(notificationWrites[0].senderId, currentUser.id);
+    assert.equal(notificationWrites[0].receiverId, recipient.id);
+    assert.equal(notificationWrites[0].title, notificationInput.title);
+    assert.equal(notificationWrites[0].message, notificationInput.message);
+    for (const role of [Role.CUSTOMER, Role.MANAGER, Role.ADMIN]) {
+      recipient.role = role;
+      await request(server)
+        .post(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send(notificationInput)
+        .expect(404);
+    }
+    recipient.role = Role.STAFF;
+    for (const hotelId of [null, '00000000-0000-4000-8000-000000000001']) {
+      recipient.hotelId = hotelId;
+      await request(server)
+        .post(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send(notificationInput)
+        .expect(404);
+    }
+    recipient.hotelId = currentUser.hotelId;
+    await request(server)
+      .post(url)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        ...notificationInput,
+        receiverId: recipient.id,
+        hotelId: recipient.hotelId,
+      })
+      .expect(400);
+    await request(server)
+      .post('/notifications')
+      .set('Authorization', `Bearer ${token}`)
+      .send(notificationInput)
+      .expect(403);
+    currentUser.hotelId = null;
+    await request(server)
+      .post(url)
+      .set('Authorization', `Bearer ${token}`)
+      .send(notificationInput)
+      .expect(403);
+    assert.equal(notificationWrites.length, 2);
   });
 
   void it('creates a pending booking with context ownership and server calculated price', async (): Promise<void> => {
